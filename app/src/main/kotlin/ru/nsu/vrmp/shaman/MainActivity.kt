@@ -50,26 +50,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val key = event.keyCode
-        if (key == KeyEvent.KEYCODE_VOLUME_DOWN || key == KeyEvent.KEYCODE_VOLUME_UP) {
-            when (event.action) {
-                KeyEvent.ACTION_UP -> if (handledVolumeKeys.remove(key)) return true
-                KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) {
-                    handledVolumeKeys.remove(key)
-                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                        gameVolumeHandler?.invoke() == true
-                    ) {
-                        handledVolumeKeys += key
-                        return true
-                    }
-                } else if (key in handledVolumeKeys) {
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            if (event.repeatCount > 0) {
+                if (keyCode in handledVolumeKeys) return true
+            } else {
+                handledVolumeKeys.remove(keyCode)
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                    gameVolumeHandler?.invoke() == true
+                ) {
+                    handledVolumeKeys += keyCode
                     return true
                 }
             }
         }
-        return super.dispatchKeyEvent(event)
+        return super.onKeyDown(keyCode, event)
     }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        handledVolumeKeys.remove(keyCode) || super.onKeyUp(keyCode, event)
 }
 
 @Composable

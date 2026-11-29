@@ -200,6 +200,9 @@ class ImuFrameSynchronizer(
         return drain(flushMode = false)
     }
 
+    /** Latest accepted rotation sample, independent of the acceleration timestamps. */
+    internal fun currentRotation(): Quat = rotBuffer.samples.lastOrNull()?.value ?: Quat.IDENTITY
+
     /** Flushes trailing buffered anchor frames whose channels are within extrapolation tolerance. */
     fun flush(): List<ImuFrame> = drain(flushMode = true)
 

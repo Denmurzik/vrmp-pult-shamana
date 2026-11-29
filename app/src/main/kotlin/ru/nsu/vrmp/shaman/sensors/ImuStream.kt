@@ -39,6 +39,8 @@ interface ImuStream {
     fun setSamplingRate(rate: ImuSamplingRate)
     fun clearHistory()
     fun snapshot(referenceNanos: Long): ImuStreamSnapshot
+
+    /** Latest accepted sample from the rotation sensor, or identity while the channel is empty. */
     fun currentRotation(): Quat
 }
 
@@ -57,7 +59,6 @@ class ImuTelemetryEngine(
     private val metrics = ImuMetricsTracker(rateWindowNanos, rateStaleTimeoutNanos)
     private val signalBuffer = ImuSignalBuffer(signalWindowNanos, signalMaxSamples)
     private var latestFrame: ImuFrame? = null
-    private var latestRotation: Quat = Quat.IDENTITY
 
     fun onLinearAcceleration(tNanos: Long, value: Vec3): List<ImuFrame> {
         if (!value.isFinite()) return emptyList()
@@ -73,10 +74,8 @@ class ImuTelemetryEngine(
 
     fun onRotation(tNanos: Long, value: Quat): List<ImuFrame> {
         if (!value.isFinite()) return emptyList()
-        val unit = value.normalized()
-        latestRotation = unit
         metrics.recordRaw(ImuSensorType.GAME_ROTATION_VECTOR, tNanos)
-        return recordEmitted(synchronizer.onRotation(tNanos, unit))
+        return recordEmitted(synchronizer.onRotation(tNanos, value))
     }
 
     fun flush(): List<ImuFrame> = recordEmitted(synchronizer.flush())
@@ -95,14 +94,13 @@ class ImuTelemetryEngine(
         isListening = isListening,
     )
 
-    fun currentRotation(): Quat = latestRotation
+    fun currentRotation(): Quat = synchronizer.currentRotation()
 
     fun reset() {
         synchronizer.reset()
         metrics.reset()
         signalBuffer.clear()
         latestFrame = null
-        latestRotation = Quat.IDENTITY
     }
 
     private fun recordEmitted(emitted: List<ImuFrame>): List<ImuFrame> {
@@ -110,7 +108,6 @@ class ImuTelemetryEngine(
             metrics.recordSyncedFrame(frame.tNanos)
             signalBuffer.append(frame)
             latestFrame = frame
-            latestRotation = frame.rotation
         }
         return emitted
     }

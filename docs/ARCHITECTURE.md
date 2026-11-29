@@ -105,7 +105,9 @@ interface GestureRecognizer {
   `SENSOR_DELAY_FASTEST`) на выделенном `HandlerThread`, синхронизация разнородных событий по `SensorEvent.timestamp`
   в `ImuFrame` (линейная интерполяция гироскопа и shortest-path SLERP кватерниона ориентации с защитой от рассинхрона),
   расчёт фактической частоты по скользящему окну меток времени и экран «Датчики» с живыми графиками.
-  `ImuSampler` использует `AndroidImuStream` с безопасной доставкой `ImuFrame` на главный поток.
+  Для `SENSOR_DELAY_FASTEST` на Android 12 и новее в манифесте объявлено разрешение `HIGH_SAMPLING_RATE_SENSORS`.
+  `ImuSampler` доставляет синхронизированные кадры на главный поток. Для калибровки нуля
+  он читает последний принятый отсчёт `GAME_ROTATION_VECTOR` по метке времени датчика.
 
 ## Распознаватели
 

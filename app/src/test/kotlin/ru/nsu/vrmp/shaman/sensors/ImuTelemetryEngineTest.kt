@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.nsu.vrmp.shaman.core.math.Quat
 import ru.nsu.vrmp.shaman.core.math.Vec3
+import kotlin.math.PI
 
 class ImuTelemetryEngineTest {
 
@@ -47,11 +48,40 @@ class ImuTelemetryEngineTest {
     }
 
     @Test
+    fun `interpolating a delayed frame preserves the latest raw rotation for calibration`() {
+        val engine = ImuTelemetryEngine()
+        val latestRotation = Quat.fromAxisAngle(Vec3.UNIT_Z, PI)
+        engine.onRotation(100L * MS, Quat.IDENTITY)
+        engine.onRotation(140L * MS, latestRotation)
+        engine.onGyroscope(100L * MS, Vec3.ZERO)
+        engine.onGyroscope(140L * MS, Vec3.ZERO)
+
+        val frame = engine.onLinearAcceleration(120L * MS, Vec3.ZERO).single()
+
+        assertEquals(0.7071067812, frame.rotation.z, 1e-9)
+        assertEquals(latestRotation, engine.currentRotation())
+    }
+
+    @Test
+    fun `ignores duplicate and out of order timestamps for current rotation`() {
+        val engine = ImuTelemetryEngine()
+        val latestRotation = Quat.fromAxisAngle(Vec3.UNIT_Z, PI)
+        engine.onRotation(140L * MS, latestRotation)
+
+        engine.onRotation(140L * MS, Quat.IDENTITY)
+        assertEquals(latestRotation, engine.currentRotation())
+
+        engine.onRotation(130L * MS, Quat.IDENTITY)
+        assertEquals(latestRotation, engine.currentRotation())
+    }
+
+    @Test
     fun `reset clears signal buffer, synchronizer, and rate counters`() {
         val engine = ImuTelemetryEngine()
         val availability = ImuSensorAvailability(true, true, true)
         engine.onGyroscope(10L * MS, Vec3.UNIT_Z)
-        engine.onRotation(10L * MS, Quat.IDENTITY)
+        val rotation = Quat.fromAxisAngle(Vec3.UNIT_Z, PI)
+        engine.onRotation(10L * MS, rotation)
         engine.onLinearAcceleration(10L * MS, Vec3.UNIT_Y)
 
         engine.reset()
@@ -66,5 +96,8 @@ class ImuTelemetryEngineTest {
         assertEquals(0L, snap.rates.syncedFrameCount)
         assertEquals(0L, snap.rates.linearAccCount)
         assertEquals(Quat.IDENTITY, engine.currentRotation())
+
+        engine.onRotation(5L * MS, rotation)
+        assertEquals(rotation, engine.currentRotation())
     }
 }

@@ -14,6 +14,15 @@ class FogBreathDetectorTest {
     }
 
     @Test
+    fun `fires after 300 ms at the RMS threshold starting partway through an audio window`() {
+        val detector = FogBreathDetector()
+
+        assertFalse(detector.accept(ShortArray(137), 137))
+        assertFalse(detector.accept(ShortArray(4_799) { 3277 }, 4_799))
+        assertTrue(detector.accept(shortArrayOf(3277), 1))
+    }
+
+    @Test
     fun `a quiet window resets the duration and rearms the detector`() {
         val detector = FogBreathDetector()
 

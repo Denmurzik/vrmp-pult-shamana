@@ -99,9 +99,7 @@ class GameController(
 
     fun onChargerConnected() {
         if (config.experimentMode) return
-        val now = clockNanos()
-        val game = engine.update(now).state
-        if (game.finished) uiState = uiState.copy(game = engine.activateAltar(now).state)
+        uiState = uiState.copy(game = engine.activateAltar(clockNanos()).state)
     }
 
     fun tick() {

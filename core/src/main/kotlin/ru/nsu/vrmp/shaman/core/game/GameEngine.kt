@@ -259,16 +259,11 @@ class GameEngine {
     }
 
     fun activateAltar(tNanos: Long): UpdateResult {
-        ensureInitialized()
-        if (config.experimentMode) {
-            return update(tNanos)
-        }
-        val baseEvents = update(tNanos).events.toMutableList()
-        if (mana < config.maxMana) {
-            mana = config.maxMana
-            baseEvents += GameEvent.ManaRefilled(nowNanos, mana)
-        }
-        return UpdateResult(currentState(), baseEvents)
+        val result = update(tNanos)
+        if (config.experimentMode || !finished || mana >= config.maxMana) return result
+
+        mana = config.maxMana
+        return UpdateResult(currentState(), result.events + GameEvent.ManaRefilled(nowNanos, mana))
     }
 
     fun currentState(): GameState {

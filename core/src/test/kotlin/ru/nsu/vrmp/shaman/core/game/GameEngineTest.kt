@@ -267,10 +267,27 @@ class GameEngineTest {
         val ok = engine.applyCommand(2L, Gesture.CATCH, 1_450 * MS)
         assertEquals(CommandOutcome.Success(2L, 1, SpiritType.WANDERING, 1), ok.outcome)
         assertEquals(0, ok.state.mana)
+    }
 
-        // Altar refills mana
-        val refilled = engine.activateAltar(1_500 * MS).state
-        assertEquals(3, refilled.mana)
+    @Test
+    fun `altar refills mana only between rounds`() {
+        val engine = GameEngine()
+        engine.startRound(
+            seed = 0L,
+            startNanos = 0L,
+            config = GameConfig(roundDurationNanos = SEC, initialMana = 1, maxMana = 3),
+            spawner = scriptedSpawner(),
+        )
+
+        val duringRound = engine.activateAltar(999 * MS)
+        assertEquals(1, duringRound.state.mana)
+        assertFalse(duringRound.events.any { it is GameEvent.ManaRefilled })
+
+        val afterRound = engine.activateAltar(SEC)
+        assertTrue(afterRound.state.finished)
+        assertEquals(3, afterRound.state.mana)
+        assertTrue(afterRound.events.any { it is GameEvent.ManaRefilled })
+        assertFalse(engine.activateAltar(2 * SEC).events.any { it is GameEvent.ManaRefilled })
     }
 
     @Test

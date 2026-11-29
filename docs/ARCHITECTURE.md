@@ -99,6 +99,13 @@ interface GestureRecognizer {
 - Калибровка (`core/.../calibration/CalibrationManager.kt`, `app/.../calibration/CalibrationController.kt`,
   `FileCalibrationStore`, `ImuSampler`, `app/.../ui/calibration/CalibrationScreen.kt`): нулевое направление,
   запись по 5 эталонов каждого IMU-жеста для DTW, проверка камеры и освещения, сохранение профиля в `filesDir`.
+- Поток датчиков IMU и диагностика (`app/.../sensors/`: `AndroidImuStream`, `ImuFrameSynchronizer`,
+  `SensorRateTracker`, `ImuMetricsTracker`, `ImuSignalBuffer`, `SensorsController`, `app/.../ui/sensors/SensorsScreen.kt`):
+  подписка на `TYPE_LINEAR_ACCELERATION`, `TYPE_GYROSCOPE` и `TYPE_GAME_ROTATION_VECTOR` (`SENSOR_DELAY_GAME` или
+  `SENSOR_DELAY_FASTEST`) на выделенном `HandlerThread`, синхронизация разнородных событий по `SensorEvent.timestamp`
+  в `ImuFrame` (линейная интерполяция гироскопа и shortest-path SLERP кватерниона ориентации с защитой от рассинхрона),
+  расчёт фактической частоты по скользящему окну меток времени и экран «Датчики» с живыми графиками.
+  `ImuSampler` использует `AndroidImuStream` с безопасной доставкой `ImuFrame` на главный поток.
 
 ## Распознаватели
 

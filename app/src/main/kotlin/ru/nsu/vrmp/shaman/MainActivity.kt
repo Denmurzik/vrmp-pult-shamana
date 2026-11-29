@@ -21,6 +21,7 @@ import ru.nsu.vrmp.shaman.ui.calibration.CalibrationRoute
 import ru.nsu.vrmp.shaman.ui.dataset.DatasetRoute
 import ru.nsu.vrmp.shaman.ui.experiment.ExperimentRoute
 import ru.nsu.vrmp.shaman.ui.game.GameRoute
+import ru.nsu.vrmp.shaman.ui.sensors.SensorsRoute
 import ru.nsu.vrmp.shaman.ui.theme.ShamanTheme
 import ru.nsu.vrmp.shaman.ui.training.TrainingRoute
 
@@ -30,6 +31,7 @@ enum class AppDestination(val label: String) {
     CALIBRATION("Калибровка"),
     EXPERIMENT("Эксперимент"),
     DATASET("Датасет"),
+    SENSORS("Датчики"),
 }
 
 class MainActivity : ComponentActivity() {
@@ -74,6 +76,7 @@ private fun ShamanRoot() {
                 AppDestination.CALIBRATION -> CalibrationRoute()
                 AppDestination.EXPERIMENT -> ExperimentRoute()
                 AppDestination.DATASET -> DatasetRoute()
+                AppDestination.SENSORS -> SensorsRoute()
             }
         }
     }

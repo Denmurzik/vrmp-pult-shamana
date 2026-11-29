@@ -1,6 +1,7 @@
 package ru.nsu.vrmp.shaman
 
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -17,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
 import ru.nsu.vrmp.shaman.ui.calibration.CalibrationRoute
 import ru.nsu.vrmp.shaman.ui.dataset.DatasetRoute
 import ru.nsu.vrmp.shaman.ui.experiment.ExperimentRoute
@@ -35,19 +37,42 @@ enum class AppDestination(val label: String) {
 }
 
 class MainActivity : ComponentActivity() {
+    private var gameVolumeHandler: (() -> Boolean)? = null
+    private val handledVolumeKeys = mutableSetOf<Int>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             ShamanTheme(darkTheme = true) {
-                ShamanRoot()
+                ShamanRoot(lifecycle) { gameVolumeHandler = it }
             }
         }
     }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            if (event.repeatCount > 0) {
+                if (keyCode in handledVolumeKeys) return true
+            } else {
+                handledVolumeKeys.remove(keyCode)
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                    gameVolumeHandler?.invoke() == true
+                ) {
+                    handledVolumeKeys += keyCode
+                    return true
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        handledVolumeKeys.remove(keyCode) || super.onKeyUp(keyCode, event)
 }
 
 @Composable
-private fun ShamanRoot() {
+private fun ShamanRoot(lifecycle: Lifecycle, setGameVolumeHandler: ((() -> Boolean)?) -> Unit) {
     var destination by rememberSaveable { mutableStateOf(AppDestination.GAME) }
 
     Scaffold(
@@ -71,7 +96,7 @@ private fun ShamanRoot() {
                 .padding(padding),
         ) {
             when (destination) {
-                AppDestination.GAME -> GameRoute()
+                AppDestination.GAME -> GameRoute(lifecycle, setGameVolumeHandler)
                 AppDestination.TRAINING -> TrainingRoute()
                 AppDestination.CALIBRATION -> CalibrationRoute()
                 AppDestination.EXPERIMENT -> ExperimentRoute()

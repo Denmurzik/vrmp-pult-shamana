@@ -267,10 +267,27 @@ class GameEngineTest {
         val ok = engine.applyCommand(2L, Gesture.CATCH, 1_450 * MS)
         assertEquals(CommandOutcome.Success(2L, 1, SpiritType.WANDERING, 1), ok.outcome)
         assertEquals(0, ok.state.mana)
+    }
 
-        // Altar refills mana
-        val refilled = engine.activateAltar(1_500 * MS).state
-        assertEquals(3, refilled.mana)
+    @Test
+    fun `altar refills mana only between rounds`() {
+        val engine = GameEngine()
+        engine.startRound(
+            seed = 0L,
+            startNanos = 0L,
+            config = GameConfig(roundDurationNanos = SEC, initialMana = 1, maxMana = 3),
+            spawner = scriptedSpawner(),
+        )
+
+        val duringRound = engine.activateAltar(999 * MS)
+        assertEquals(1, duringRound.state.mana)
+        assertFalse(duringRound.events.any { it is GameEvent.ManaRefilled })
+
+        val afterRound = engine.activateAltar(SEC)
+        assertTrue(afterRound.state.finished)
+        assertEquals(3, afterRound.state.mana)
+        assertTrue(afterRound.events.any { it is GameEvent.ManaRefilled })
+        assertFalse(engine.activateAltar(2 * SEC).events.any { it is GameEvent.ManaRefilled })
     }
 
     @Test
@@ -314,6 +331,42 @@ class GameEngineTest {
         assertEquals(2, hit.state.lives)
         assertNull(hit.state.pendingAttack)
         assertTrue(hit.events.any { it is GameEvent.AttackHit })
+    }
+
+    @Test
+    fun `covering the sensor at the attack deadline does not dodge the hit`() {
+        val engine = GameEngine()
+        engine.startRound(
+            seed = 0L,
+            startNanos = 0L,
+            config = GameConfig(attackDelayNanos = 2 * SEC),
+            spawner = scriptedSpawner(SpiritBlueprint(SpiritType.EVIL, PI, 0.5, TrapType.AMBER)),
+        )
+        engine.update(2 * SEC)
+
+        val result = engine.setHidden(true, 3_500 * MS)
+
+        assertEquals(2, result.state.lives)
+        assertTrue(result.events.any { it is GameEvent.AttackHit })
+    }
+
+    @Test
+    fun `an ongoing fog episode returns after five seconds of clear air`() {
+        val engine = GameEngine()
+        engine.startRound(
+            seed = 0L,
+            startNanos = 0L,
+            config = GameConfig(fogStartAfterNanos = SEC, fogDurationNanos = 10 * SEC),
+            spawner = scriptedSpawner(),
+        )
+
+        val noFog = engine.disperseFog(500 * MS).state
+        assertEquals(0L, noFog.fogClearedUntilNanos)
+        assertTrue(engine.update(SEC).state.fogActive)
+        assertFalse(engine.disperseFog(2 * SEC).state.fogActive)
+        assertFalse(engine.update(6_999 * MS).state.fogActive)
+        assertTrue(engine.update(7 * SEC).state.fogActive)
+        assertFalse(engine.update(11 * SEC).state.fogActive)
     }
 
     @Test
@@ -363,6 +416,11 @@ class GameEngineTest {
         val stateAfterWait = engine.update(2 * SEC, scannerYawRad = 0.0).state
         assertFalse(stateAfterWait.fogActive)
         assertNull(stateAfterWait.pendingAttack)
+
+        assertFalse(engine.setHidden(true, 2 * SEC).state.isHidden)
+        assertEquals(0L, engine.disperseFog(2 * SEC).state.fogClearedUntilNanos)
+        assertEquals(TrapType.AMBER, engine.switchTrap(TrapType.AZURE, 2 * SEC).state.activeTrap)
+        assertEquals(0, engine.activateAltar(2 * SEC).state.mana)
 
         // Catch succeeds despite 0 mana and default AMBER trap on an AZURE spirit
         val catchRes = engine.applyCommand(1L, Gesture.CATCH, 2_100 * MS)

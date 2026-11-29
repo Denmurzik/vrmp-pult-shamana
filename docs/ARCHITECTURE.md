@@ -78,6 +78,14 @@ interface GestureRecognizer {
   `game/TouchCommandArbiter.kt`, `ui/theme/Theme.kt`): тема Material 3 Expressive (`ShamanTheme`),
   радар-дуга с отображением только духов в конусе и поворотом свайпом, кнопки «Поймать» / «Изгнать» / «Отмена»,
   маршрутизация тача через `TouchRecognizer` и `TouchCommandArbiter` (адаптер над `:core` `CommandArbiter`).
+- Дополнительный ввод игры (`app/.../sensors/AndroidGameSensors.kt`, `AndroidFogMicrophone.kt`):
+  `TYPE_PROXIMITY` обновляет укрытие, `ACTION_POWER_CONNECTED` активирует алтарь между раундами,
+  `MainActivity` передаёт нажатия громкости в `GameController` во время активного раунда.
+  Подписки действуют на экране игры при активном приложении. При тумане и наличии `RECORD_AUDIO`
+  `AudioRecord` передаёт моно PCM 16 кГц в `FogBreathDetector` из `:core`. Уровень RMS измеряется
+  в скользящем окне 20 мс с шагом в один отсчёт. Туман рассеивается, когда окна с уровнем
+  RMS ≥ 3277 единиц PCM16 (около 10 % от полного уровня) подряд покрывают 300 мс сигнала.
+  Аудио обрабатывается в памяти. Экран эксперимента использует отдельный контроллер без этих подписок.
 - Обратная связь (`core/.../feedback/FeedbackPlanner.kt`, `app/.../feedback/AndroidFeedbackPlayer.kt`):
   расчёт интервала, амплитуды и тона ∝ близости луча к духу, паттерны откликов `CANDIDATE` / `CONFIRMED` /
   `CANCELLED` / `ERROR` / `ATTACK`, воспроизведение через `Vibrator` и синтез тонов в `AudioTrack`.

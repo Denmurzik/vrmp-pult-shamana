@@ -44,6 +44,7 @@ data class GameUiState(
 class GameController(
     private val clockNanos: () -> Long = { SystemClock.elapsedRealtimeNanos() },
     private val feedbackPlayer: FeedbackPlayer = NoOpFeedbackPlayer,
+    private val config: GameConfig = GameConfig(),
 ) {
     private val engine = GameEngine()
     private val touchRecognizer = TouchRecognizer()
@@ -53,21 +54,54 @@ class GameController(
     private var roundNumber = 1
     private var currentSeed = 101L
     private var scannerYawRad = 0.0
+    private var proximityCovered = false
     private var bannerTitle = "Ищите духов"
     private var bannerSubtitle = "Свайпайте по радару, чтобы навести луч (±15°)"
     private var bannerTone = BannerTone.NEUTRAL
 
-    var uiState by mutableStateOf(startNewRoundInternal(resetRoundNumber = false))
+    var uiState by mutableStateOf(startRound(config.initialMana))
         private set
 
     fun startNewRound() {
         roundNumber += 1
         currentSeed = roundNumber * 101L
-        uiState = startNewRoundInternal(resetRoundNumber = false)
+        uiState = startRound(uiState.game.mana)
     }
 
     fun restartSameSeed() {
-        uiState = startNewRoundInternal(resetRoundNumber = true)
+        roundNumber = 1
+        currentSeed = 101L
+        uiState = startRound(config.initialMana)
+    }
+
+    fun onProximityChanged(covered: Boolean, tNanos: Long = clockNanos()) {
+        if (config.experimentMode || proximityCovered == covered) return
+        proximityCovered = covered
+        if (!uiState.game.finished) {
+            uiState = uiState.copy(game = engine.setHidden(covered, tNanos).state)
+        }
+    }
+
+    fun onBreathDetected(roundStartedAtNanos: Long) {
+        val game = uiState.game
+        if (config.experimentMode || game.finished || !game.fogActive ||
+            game.roundStartedAtNanos != roundStartedAtNanos
+        ) return
+        uiState = uiState.copy(game = engine.disperseFog(clockNanos()).state)
+    }
+
+    fun onVolumePressed(): Boolean {
+        if (config.experimentMode || uiState.game.finished) return false
+        val game = engine.switchTrap(tNanos = clockNanos()).state
+        uiState = uiState.copy(game = game)
+        return !game.finished
+    }
+
+    fun onChargerConnected() {
+        if (config.experimentMode) return
+        val now = clockNanos()
+        val game = engine.update(now).state
+        if (game.finished) uiState = uiState.copy(game = engine.activateAltar(now).state)
     }
 
     fun tick() {
@@ -181,11 +215,7 @@ class GameController(
         }
     }
 
-    private fun startNewRoundInternal(resetRoundNumber: Boolean): GameUiState {
-        if (resetRoundNumber) {
-            roundNumber = 1
-            currentSeed = 101L
-        }
+    private fun startRound(initialMana: Int): GameUiState {
         val now = clockNanos()
         touchRecognizer.reset()
         arbiter.reset()
@@ -194,18 +224,16 @@ class GameController(
         val started = engine.startRound(
             seed = currentSeed,
             startNanos = now,
-            config = GameConfig(
-                roundDurationNanos = 60_000_000_000L,
-                experimentMode = true,
-            ),
+            config = config.copy(initialMana = initialMana),
         )
+        val game = if (proximityCovered) engine.setHidden(true, now).state else started.state
         bannerTitle = "Раунд начался"
         bannerSubtitle = "Свайпайте по радару, чтобы найти духа в конусе ±15°"
         bannerTone = BannerTone.NEUTRAL
         return GameUiState(
             roundNumber = roundNumber,
             seed = currentSeed,
-            game = started.state,
+            game = game,
             arbiter = arbiter.snapshot(now),
             bannerTitle = bannerTitle,
             bannerSubtitle = bannerSubtitle,

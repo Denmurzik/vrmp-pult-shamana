@@ -26,7 +26,7 @@ class GameEngine {
     private var activeTrap = TrapType.AMBER
     private var fogActive = false
     private var fogClearedUntilNanos = 0L
-    private var fogEndsAtNanos = 0L
+    private var fogEndsAtNanos: Long? = null
     private var nextFogAtNanos = Long.MAX_VALUE
 
     private var pendingAttack: AttackState? = null
@@ -75,7 +75,7 @@ class GameEngine {
         this.activeTrap = TrapType.AMBER
         this.fogActive = false
         this.fogClearedUntilNanos = startNanos
-        this.fogEndsAtNanos = startNanos
+        this.fogEndsAtNanos = null
         this.nextFogAtNanos = if (!config.experimentMode && config.fogStartAfterNanos > 0L) {
             startNanos + config.fogStartAfterNanos
         } else {
@@ -239,33 +239,23 @@ class GameEngine {
     }
 
     fun disperseFog(tNanos: Long): UpdateResult {
-        ensureInitialized()
-        if (config.experimentMode) {
-            return update(tNanos)
-        }
-        val baseEvents = update(tNanos).events.toMutableList()
-        val now = nowNanos
-        fogClearedUntilNanos = now + config.fogDisperseDurationNanos
-        nextFogAtNanos = maxOf(nextFogAtNanos, fogClearedUntilNanos + config.fogStartAfterNanos)
-        if (fogActive) {
-            fogActive = false
-            baseEvents += GameEvent.FogChanged(now, active = false)
-        }
-        return UpdateResult(currentState(), baseEvents)
+        val result = update(tNanos)
+        if (config.experimentMode || finished || !fogActive) return result
+
+        fogClearedUntilNanos = nowNanos + config.fogDisperseDurationNanos
+        fogActive = false
+        return UpdateResult(currentState(), result.events + GameEvent.FogChanged(nowNanos, active = false))
     }
 
     fun switchTrap(trap: TrapType? = null, tNanos: Long): UpdateResult {
-        ensureInitialized()
-        if (config.experimentMode) {
-            return update(tNanos)
-        }
-        val baseEvents = update(tNanos).events.toMutableList()
+        val result = update(tNanos)
+        if (config.experimentMode || finished) return result
+
         val nextTrap = trap ?: if (activeTrap == TrapType.AMBER) TrapType.AZURE else TrapType.AMBER
-        if (nextTrap != activeTrap) {
-            activeTrap = nextTrap
-            baseEvents += GameEvent.TrapChanged(nowNanos, nextTrap)
-        }
-        return UpdateResult(currentState(), baseEvents)
+        if (nextTrap == activeTrap) return result
+
+        activeTrap = nextTrap
+        return UpdateResult(currentState(), result.events + GameEvent.TrapChanged(nowNanos, nextTrap))
     }
 
     fun activateAltar(tNanos: Long): UpdateResult {
@@ -360,14 +350,18 @@ class GameEngine {
     private fun updateFog(now: Long, events: MutableList<GameEvent>) {
         if (config.experimentMode || config.fogStartAfterNanos <= 0L) return
 
-        if (fogActive && now >= fogEndsAtNanos) {
-            fogActive = false
+        val endsAt = fogEndsAtNanos
+        if (endsAt != null && now >= endsAt) {
+            fogEndsAtNanos = null
             nextFogAtNanos = now + config.fogStartAfterNanos
-            events += GameEvent.FogChanged(now, active = false)
-        } else if (!fogActive && now >= nextFogAtNanos && now >= fogClearedUntilNanos) {
-            fogActive = true
+        } else if (endsAt == null && now >= nextFogAtNanos) {
             fogEndsAtNanos = now + config.fogDurationNanos
-            events += GameEvent.FogChanged(now, active = true)
+        }
+
+        val active = fogEndsAtNanos != null && now >= fogClearedUntilNanos
+        if (active != fogActive) {
+            fogActive = active
+            events += GameEvent.FogChanged(now, active)
         }
     }
 
@@ -376,11 +370,7 @@ class GameEngine {
 
         val attack = pendingAttack
         if (attack != null) {
-            if (isHidden) {
-                pendingAttack = null
-                nextAttackAllowedAtNanos = now + config.attackCooldownNanos
-                events += GameEvent.AttackDodged(now, attack.spiritId)
-            } else if (now >= attack.deadlineNanos) {
+            if (now >= attack.deadlineNanos) {
                 pendingAttack = null
                 nextAttackAllowedAtNanos = now + config.attackCooldownNanos
                 lives = (lives - 1).coerceAtLeast(0)
@@ -388,6 +378,10 @@ class GameEngine {
                 if (lives <= 0) {
                     finishRound(now, events)
                 }
+            } else if (isHidden) {
+                pendingAttack = null
+                nextAttackAllowedAtNanos = now + config.attackCooldownNanos
+                events += GameEvent.AttackDodged(now, attack.spiritId)
             }
             return
         }

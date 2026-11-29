@@ -317,6 +317,42 @@ class GameEngineTest {
     }
 
     @Test
+    fun `covering the sensor at the attack deadline does not dodge the hit`() {
+        val engine = GameEngine()
+        engine.startRound(
+            seed = 0L,
+            startNanos = 0L,
+            config = GameConfig(attackDelayNanos = 2 * SEC),
+            spawner = scriptedSpawner(SpiritBlueprint(SpiritType.EVIL, PI, 0.5, TrapType.AMBER)),
+        )
+        engine.update(2 * SEC)
+
+        val result = engine.setHidden(true, 3_500 * MS)
+
+        assertEquals(2, result.state.lives)
+        assertTrue(result.events.any { it is GameEvent.AttackHit })
+    }
+
+    @Test
+    fun `an ongoing fog episode returns after five seconds of clear air`() {
+        val engine = GameEngine()
+        engine.startRound(
+            seed = 0L,
+            startNanos = 0L,
+            config = GameConfig(fogStartAfterNanos = SEC, fogDurationNanos = 10 * SEC),
+            spawner = scriptedSpawner(),
+        )
+
+        val noFog = engine.disperseFog(500 * MS).state
+        assertEquals(0L, noFog.fogClearedUntilNanos)
+        assertTrue(engine.update(SEC).state.fogActive)
+        assertFalse(engine.disperseFog(2 * SEC).state.fogActive)
+        assertFalse(engine.update(6_999 * MS).state.fogActive)
+        assertTrue(engine.update(7 * SEC).state.fogActive)
+        assertFalse(engine.update(11 * SEC).state.fogActive)
+    }
+
+    @Test
     fun `cancelling failed command restores life and clears error`() {
         val spawner = scriptedSpawner(
             SpiritBlueprint(SpiritType.WANDERING, 0.0, 0.5, TrapType.AMBER),
@@ -363,6 +399,11 @@ class GameEngineTest {
         val stateAfterWait = engine.update(2 * SEC, scannerYawRad = 0.0).state
         assertFalse(stateAfterWait.fogActive)
         assertNull(stateAfterWait.pendingAttack)
+
+        assertFalse(engine.setHidden(true, 2 * SEC).state.isHidden)
+        assertEquals(0L, engine.disperseFog(2 * SEC).state.fogClearedUntilNanos)
+        assertEquals(TrapType.AMBER, engine.switchTrap(TrapType.AZURE, 2 * SEC).state.activeTrap)
+        assertEquals(0, engine.activateAltar(2 * SEC).state.mana)
 
         // Catch succeeds despite 0 mana and default AMBER trap on an AZURE spirit
         val catchRes = engine.applyCommand(1L, Gesture.CATCH, 2_100 * MS)

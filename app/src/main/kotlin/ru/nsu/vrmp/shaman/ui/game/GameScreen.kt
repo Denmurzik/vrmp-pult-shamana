@@ -1,5 +1,9 @@
 package ru.nsu.vrmp.shaman.ui.game
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,43 +25,94 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import ru.nsu.vrmp.shaman.core.game.GameConfig
 import ru.nsu.vrmp.shaman.core.game.SpiritType
+import ru.nsu.vrmp.shaman.core.game.TrapType
 import ru.nsu.vrmp.shaman.core.recognition.Gesture
 import ru.nsu.vrmp.shaman.feedback.AndroidFeedbackPlayer
 import ru.nsu.vrmp.shaman.game.BannerTone
 import ru.nsu.vrmp.shaman.game.GameController
 import ru.nsu.vrmp.shaman.game.GameUiState
+import ru.nsu.vrmp.shaman.sensors.AndroidFogMicrophone
+import ru.nsu.vrmp.shaman.sensors.AndroidGameSensors
 import ru.nsu.vrmp.shaman.ui.theme.ShamanTheme
 import java.util.Locale
 
 @Composable
-fun GameRoute(modifier: Modifier = Modifier) {
+internal fun GameRoute(lifecycle: Lifecycle, setVolumeHandler: ((() -> Boolean)?) -> Unit) {
     val context = LocalContext.current.applicationContext
-    val feedbackPlayer = remember { AndroidFeedbackPlayer(context) }
+    val sensors = remember(context) { AndroidGameSensors(context) }
+    val hasMicrophone = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) }
+    var microphoneGranted by remember { mutableStateOf(AndroidFogMicrophone.hasPermission(context)) }
+    val requestMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        microphoneGranted = it
+    }
+    val feedbackPlayer = remember(context) { AndroidFeedbackPlayer(context) }
     DisposableEffect(feedbackPlayer) {
         onDispose { feedbackPlayer.release() }
     }
 
-    val controller = remember(feedbackPlayer) {
-        GameController(feedbackPlayer = feedbackPlayer)
+    val controller = remember(feedbackPlayer, sensors) {
+        val config = GameConfig()
+        GameController(
+            feedbackPlayer = feedbackPlayer,
+            config = if (sensors.hasProximitySensor) config else config.copy(attackDelayNanos = Long.MAX_VALUE),
+        )
     }
     val state = controller.uiState
+    val game = state.game
 
-    LaunchedEffect(state.roundNumber, state.game.finished) {
-        while (!controller.uiState.game.finished) {
-            delay(50L)
-            controller.tick()
+    LaunchedEffect(lifecycle, controller) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            microphoneGranted = AndroidFogMicrophone.hasPermission(context)
+            val subscription = sensors.subscribe(controller::onProximityChanged, controller::onChargerConnected)
+            setVolumeHandler(controller::onVolumePressed)
+            try {
+                awaitCancellation()
+            } finally {
+                setVolumeHandler(null)
+                subscription.close()
+                controller.onProximityChanged(false)
+            }
+        }
+    }
+
+    LaunchedEffect(lifecycle, game.roundStartedAtNanos, game.finished) {
+        if (!game.finished) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (!controller.uiState.game.finished) {
+                    controller.tick()
+                    delay(50L)
+                }
+            }
+        }
+    }
+
+    if (hasMicrophone && microphoneGranted && game.fogActive && !game.finished) {
+        LaunchedEffect(lifecycle, game.roundStartedAtNanos) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                if (controller.uiState.game.fogActive && AndroidFogMicrophone.awaitBreath(context)) {
+                    controller.onBreathDetected(game.roundStartedAtNanos)
+                }
+            }
         }
     }
 
@@ -68,7 +123,12 @@ fun GameRoute(modifier: Modifier = Modifier) {
         onBanish = { controller.onGestureButton(Gesture.BANISH) },
         onCancel = { controller.onGestureButton(Gesture.CANCEL) },
         onNewRound = controller::startNewRound,
-        modifier = modifier,
+        microphoneEnabled = hasMicrophone && microphoneGranted,
+        onEnableMicrophone = if (hasMicrophone && !microphoneGranted) {
+            { requestMicrophone.launch(Manifest.permission.RECORD_AUDIO) }
+        } else {
+            null
+        },
     )
 }
 
@@ -81,6 +141,8 @@ fun GameScreen(
     onCancel: () -> Unit,
     onNewRound: () -> Unit,
     modifier: Modifier = Modifier,
+    microphoneEnabled: Boolean = false,
+    onEnableMicrophone: (() -> Unit)? = null,
 ) {
     val game = state.game
     val colors = MaterialTheme.colorScheme
@@ -141,6 +203,31 @@ fun GameScreen(
             modifier = Modifier.fillMaxWidth(),
         )
 
+        if (!game.experimentMode && !game.finished) {
+            Text(
+                text = "Ловушка: ${trapName(game.activeTrap)} (громкость ±) · Мана: ${game.mana}/${game.maxMana}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (game.pendingAttack != null) {
+                Text(
+                    text = "Атака! Накройте датчик приближения ладонью",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.error,
+                )
+            } else if (game.isHidden) {
+                Text("Вы спрятались", style = MaterialTheme.typography.bodyMedium)
+            }
+            if (game.fogActive) {
+                Text(
+                    text = if (microphoneEnabled) "Туман. Дуньте в микрофон" else "Туман сузил луч сканера",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            if (onEnableMicrophone != null) {
+                TextButton(onClick = onEnableMicrophone) { Text("Разрешить микрофон для рассеивания тумана") }
+            }
+        }
+
         // Radar arc (only spirits inside cone)
         RadarArcCard(
             gameState = game,
@@ -151,7 +238,11 @@ fun GameScreen(
         val targetHint = when (val first = game.visibleSpirits.firstOrNull()) {
             null -> "В конусе пусто"
             else -> when (first.spirit.type) {
-                SpiritType.WANDERING -> "В луче: Блуждающий дух — Поймать"
+                SpiritType.WANDERING -> if (game.experimentMode) {
+                    "В луче: Блуждающий дух — Поймать"
+                } else {
+                    "В луче: Блуждающий дух · ловушка ${trapName(first.spirit.trapType)}"
+                }
                 SpiritType.EVIL -> "В луче: Злой дух — Изгнать"
             }
         }
@@ -170,6 +261,8 @@ fun GameScreen(
                 errors = game.errors,
                 misses = game.misses,
                 cancelled = game.cancelledCount,
+                mana = if (game.experimentMode) null else game.mana,
+                maxMana = game.maxMana,
                 onNewRound = onNewRound,
             )
         } else {
@@ -291,6 +384,8 @@ private fun RoundSummaryCard(
     errors: Int,
     misses: Int,
     cancelled: Int,
+    mana: Int?,
+    maxMana: Int,
     onNewRound: () -> Unit,
 ) {
     Surface(
@@ -312,6 +407,12 @@ private fun RoundSummaryCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (mana != null) {
+                Text("Мана: $mana/$maxMana", style = MaterialTheme.typography.bodyMedium)
+                if (mana < maxMana) {
+                    Text("Подключите зарядку, чтобы пополнить ману у алтаря")
+                }
+            }
             Button(
                 onClick = onNewRound,
                 colors = ButtonDefaults.buttonColors(),
@@ -323,6 +424,11 @@ private fun RoundSummaryCard(
             }
         }
     }
+}
+
+private fun trapName(trap: TrapType): String = when (trap) {
+    TrapType.AMBER -> "Янтарная"
+    TrapType.AZURE -> "Лазурная"
 }
 
 private fun formatTimer(nanos: Long): String {

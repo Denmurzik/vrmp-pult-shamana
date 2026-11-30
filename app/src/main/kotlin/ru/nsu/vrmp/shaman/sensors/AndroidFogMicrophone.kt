@@ -59,6 +59,11 @@ internal object AndroidFogMicrophone {
             }
             false
         } finally {
+            runCatching {
+                if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    recorder.stop()
+                }
+            }
             recorder.release()
         }
     }

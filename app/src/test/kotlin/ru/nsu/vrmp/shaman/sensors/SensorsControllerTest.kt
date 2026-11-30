@@ -57,6 +57,10 @@ class SensorsControllerTest {
             engine.onRotation(t, rot)
             engine.onLinearAcceleration(t, acc)
         }
+
+        fun emitRotationOnly(tMs: Long, rot: Quat) {
+            engine.onRotation(tMs * MS, rot)
+        }
     }
 
     @Test
@@ -127,5 +131,27 @@ class SensorsControllerTest {
         assertEquals(ImuSamplingRate.FASTEST, stream.samplingRate)
         assertEquals(ImuSamplingRate.FASTEST, controller.uiState.samplingRate)
         assertTrue(controller.uiState.frames.isEmpty())
+    }
+
+    @Test
+    fun `calibrateZeroHeading stays at zero on refresh when rotation leads latest synced frame`() {
+        var nowMs = 0L
+        val stream = FakeImuStream()
+        val controller = SensorsController(
+            stream = stream,
+            clockNanos = { nowMs * MS },
+        )
+
+        controller.start()
+        stream.emitSample(0L, Vec3.ZERO, Vec3.ZERO, Quat.IDENTITY)
+        val turnedRot = Quat.fromAxisAngle(Vec3.UNIT_Z, -PI / 2.0)
+        stream.emitRotationOnly(20L, turnedRot)
+        nowMs = 20L
+
+        controller.calibrateZeroHeading()
+        assertEquals(0.0, controller.uiState.relativeYawDeg, 1e-6)
+
+        controller.refresh()
+        assertEquals(0.0, controller.uiState.relativeYawDeg, 1e-3)
     }
 }

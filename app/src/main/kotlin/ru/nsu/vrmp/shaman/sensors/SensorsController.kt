@@ -76,8 +76,7 @@ class SensorsController(
 
     private fun buildState(isPaused: Boolean): SensorsUiState {
         val snap = stream.snapshot(clockNanos())
-        val yawRad = snap.latestFrame?.let { headingTracker.update(it) }
-            ?: headingTracker.update(stream.currentRotation())
+        val yawRad = headingTracker.update(stream.currentRotation())
         return SensorsUiState(
             frames = snap.frames,
             rates = snap.rates,

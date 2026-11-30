@@ -24,7 +24,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -41,6 +40,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import ru.nsu.vrmp.shaman.core.input.ImuFrame
 import ru.nsu.vrmp.shaman.core.math.Quat
@@ -70,20 +72,30 @@ private data class SignalChannelSpec(
 )
 
 @Composable
-fun SensorsRoute(modifier: Modifier = Modifier) {
+fun SensorsRoute(lifecycle: Lifecycle, modifier: Modifier = Modifier) {
     val appContext = LocalContext.current.applicationContext
     val stream = remember { AndroidImuStream(appContext) }
     val controller = remember(stream) { SensorsController(stream) }
 
-    DisposableEffect(controller) {
-        controller.start()
-        onDispose { controller.stop() }
+    LaunchedEffect(lifecycle, controller) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            controller.start()
+            try {
+                awaitCancellation()
+            } finally {
+                controller.stop()
+            }
+        }
     }
 
-    LaunchedEffect(controller) {
-        while (true) {
-            delay(UI_REFRESH_INTERVAL_MS)
-            controller.refresh()
+    LaunchedEffect(lifecycle, controller, controller.uiState.isPaused) {
+        if (!controller.uiState.isPaused) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    delay(UI_REFRESH_INTERVAL_MS)
+                    controller.refresh()
+                }
+            }
         }
     }
 

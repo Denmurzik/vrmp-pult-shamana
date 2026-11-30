@@ -101,7 +101,7 @@ private fun ShamanRoot(lifecycle: Lifecycle, setGameVolumeHandler: ((() -> Boole
                 AppDestination.CALIBRATION -> CalibrationRoute()
                 AppDestination.EXPERIMENT -> ExperimentRoute()
                 AppDestination.DATASET -> DatasetRoute()
-                AppDestination.SENSORS -> SensorsRoute()
+                AppDestination.SENSORS -> SensorsRoute(lifecycle)
             }
         }
     }

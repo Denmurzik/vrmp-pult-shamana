@@ -54,14 +54,21 @@ class AndroidImuStream(
 
     override fun start() {
         val sm = sensorManager ?: return
+        var failedThread: HandlerThread? = null
         synchronized(lock) {
             if (listening) return
             val thread = HandlerThread("ShamanImuStream").apply { start() }
             val handler = Handler(thread.looper)
+            engine.reset()
             handlerThread = thread
             listening = true
-            registerSensorsLocked(sm, samplingRate.toAndroidDelay(), handler)
+            if (!registerWithFallbackLocked(sm, samplingRate, handler)) {
+                listening = false
+                handlerThread = null
+                failedThread = thread
+            }
         }
+        failedThread?.quitSafely()
     }
 
     override fun stop() {
@@ -81,19 +88,26 @@ class AndroidImuStream(
 
     override fun setSamplingRate(rate: ImuSamplingRate) {
         val sm = sensorManager
+        var oldThread: HandlerThread? = null
+        var failedThread: HandlerThread? = null
         synchronized(lock) {
             if (samplingRate == rate) return
             samplingRate = rate
             engine.reset()
             if (listening && sm != null) {
                 sm.unregisterListener(this)
-                val thread = handlerThread ?: HandlerThread("ShamanImuStream").apply {
-                    start()
-                    handlerThread = this
+                oldThread = handlerThread
+                val freshThread = HandlerThread("ShamanImuStream").apply { start() }
+                handlerThread = freshThread
+                if (!registerWithFallbackLocked(sm, rate, Handler(freshThread.looper))) {
+                    listening = false
+                    handlerThread = null
+                    failedThread = freshThread
                 }
-                registerSensorsLocked(sm, rate.toAndroidDelay(), Handler(thread.looper))
             }
         }
+        oldThread?.quitSafely()
+        failedThread?.quitSafely()
     }
 
     override fun clearHistory() {
@@ -117,7 +131,7 @@ class AndroidImuStream(
 
     override fun onSensorChanged(event: SensorEvent) {
         val emitted = synchronized(lock) {
-            if (!listening) return
+            if (!listening || handlerThread !== Thread.currentThread()) return
             when (event.sensor.type) {
                 Sensor.TYPE_LINEAR_ACCELERATION -> {
                     if (event.values.size < 3) return
@@ -165,6 +179,28 @@ class AndroidImuStream(
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    private fun registerWithFallbackLocked(
+        sm: SensorManager,
+        rate: ImuSamplingRate,
+        handler: Handler,
+    ): Boolean {
+        try {
+            registerSensorsLocked(sm, rate.toAndroidDelay(), handler)
+            return true
+        } catch (_: SecurityException) {
+            sm.unregisterListener(this)
+            if (rate == ImuSamplingRate.GAME) return false
+            samplingRate = ImuSamplingRate.GAME
+            return try {
+                registerSensorsLocked(sm, ImuSamplingRate.GAME.toAndroidDelay(), handler)
+                true
+            } catch (_: SecurityException) {
+                sm.unregisterListener(this)
+                false
+            }
+        }
+    }
 
     private fun registerSensorsLocked(sm: SensorManager, delay: Int, handler: Handler) {
         accSensor?.let { sm.registerListener(this, it, delay, handler) }

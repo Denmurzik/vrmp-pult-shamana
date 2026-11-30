@@ -10,6 +10,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import androidx.core.content.ContextCompat
 import java.io.Closeable
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class AndroidGameSensors(private val context: Context) {
     private val sensorManager = context.getSystemService(SensorManager::class.java)
@@ -48,9 +49,11 @@ internal class AndroidGameSensors(private val context: Context) {
             sensorManager?.registerListener(proximityListener, it, SensorManager.SENSOR_DELAY_GAME)
         }
 
+        val closed = AtomicBoolean(false)
         return Closeable {
+            if (!closed.compareAndSet(false, true)) return@Closeable
             sensorManager?.unregisterListener(proximityListener)
-            context.unregisterReceiver(chargerReceiver)
+            runCatching { context.unregisterReceiver(chargerReceiver) }
         }
     }
 }

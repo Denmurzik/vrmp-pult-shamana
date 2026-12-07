@@ -81,3 +81,47 @@ MPLBACKEND=Agg python analysis/user_study.py /path/to/blocks.json --plot /path/t
 Документация статистических методов. [Фридман](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.friedmanchisquare.html),
 [Уилкоксон](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.wilcoxon.html),
 [Спирмен](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.spearmanr.html).
+
+---
+
+## Офлайн-бенчмарк (`offline_bench.py`)
+
+Агрегирует выходы `:bench` (`metrics.csv`, `confusion_matrix.csv`, `speed_f1.csv`, опционально `run_meta.json`), строит сравнения по гипотезам H1–H4, кривые параметрических прогонов и 5 PNG-графиков (`f1_by_gesture.png`, `f1_by_speed.png`, `fp_and_latency.png`, `dtw_personal_vs_loso.png`, `param_sweep.png`).
+
+```bash
+MPLBACKEND=Agg python analysis/offline_bench.py build/bench-runs \
+  --out-json build/analysis/offline.json \
+  --plots-dir build/analysis/plots
+```
+
+## Сборка презентации и отчёта (`build_defense_deck.py`)
+
+Собирает широкоформатную презентацию 16:9 (`.pptx`, 11 слайдов в тёмной палитре `DESIGN_SYSTEM.md`) и при указании `--out-report` заполняет шаблон [docs/report/REPORT.md](../docs/report/REPORT.md) реальными таблицами и выводами.
+
+```bash
+python analysis/build_defense_deck.py \
+  --offline-json build/analysis/offline.json \
+  --study-json build/analysis/study.json \
+  --plots-dir build/analysis/plots \
+  --out-pptx build/analysis/defense_deck.pptx \
+  --out-report build/analysis/REPORT_filled.md
+```
+
+## Синтетические тестовые фикстуры (`generate_test_fixtures.py`)
+
+Для сквозной проверки конвейера без реальных записей участников используется детерминированный генератор **явно помеченных синтетических фикстур** (`"synthetic_fixture": true`). Фикстуры пишутся только в `--out` (например, `build/analysis-smoke/` — вне git) и **никогда** не выдаются за реальные данные: `offline_bench.py` и `build_defense_deck.py` автоматически выставляют баннер `DATA SOURCE: SYNTHETIC TEST FIXTURES`.
+
+```bash
+python analysis/generate_test_fixtures.py --seed 42 --out build/analysis-smoke/fixtures
+MPLBACKEND=Agg python analysis/offline_bench.py build/analysis-smoke/fixtures/bench \
+  --out-json build/analysis-smoke/offline.json \
+  --plots-dir build/analysis-smoke/plots
+MPLBACKEND=Agg python analysis/user_study.py build/analysis-smoke/fixtures/study/blocks.json \
+  --plot build/analysis-smoke/plots/learning.png > build/analysis-smoke/study.json
+python analysis/build_defense_deck.py --synthetic-demo \
+  --offline-json build/analysis-smoke/offline.json \
+  --study-json build/analysis-smoke/study.json \
+  --plots-dir build/analysis-smoke/plots \
+  --out-pptx build/analysis-smoke/defense_deck.pptx \
+  --out-report build/analysis-smoke/REPORT_demo.md
+```

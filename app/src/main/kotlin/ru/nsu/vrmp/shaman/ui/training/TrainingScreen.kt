@@ -1,5 +1,9 @@
 package ru.nsu.vrmp.shaman.ui.training
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -20,9 +24,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -33,31 +42,121 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.awaitCancellation
+import ru.nsu.vrmp.shaman.camera.HandCamera
+import ru.nsu.vrmp.shaman.core.calibration.CalibrationProfile
+import ru.nsu.vrmp.shaman.core.experiment.InputCondition
 import ru.nsu.vrmp.shaman.core.recognition.Gesture
 import ru.nsu.vrmp.shaman.feedback.AndroidFeedbackPlayer
 import ru.nsu.vrmp.shaman.game.BannerTone
+import ru.nsu.vrmp.shaman.sensors.AndroidImuStream
+import ru.nsu.vrmp.shaman.settings.AppSettings
+import ru.nsu.vrmp.shaman.settings.createRecognizer
+import ru.nsu.vrmp.shaman.settings.inputModeChipLabel
 import ru.nsu.vrmp.shaman.training.TrainingController
 import ru.nsu.vrmp.shaman.training.TrainingUiState
+import ru.nsu.vrmp.shaman.ui.components.ScreenHeader
 import ru.nsu.vrmp.shaman.ui.theme.ShamanTheme
 
 @Composable
-fun TrainingRoute(modifier: Modifier = Modifier) {
+fun TrainingRoute(
+    lifecycle: Lifecycle? = null,
+    settings: AppSettings = AppSettings(),
+    calibrationProfile: CalibrationProfile? = null,
+    onBack: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current.applicationContext
+    val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
+    val imuStream = remember(context) { AndroidImuStream(context) }
     val feedbackPlayer = remember { AndroidFeedbackPlayer(context) }
     DisposableEffect(feedbackPlayer) {
         onDispose { feedbackPlayer.release() }
     }
 
-    val controller = remember(feedbackPlayer) {
-        TrainingController(feedbackPlayer = feedbackPlayer)
+    var cameraGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var cameraError by remember { mutableStateOf<String?>(null) }
+    val requestCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        cameraGranted = granted
+        cameraError = if (granted) null else "Нет доступа к камере — используйте кнопки или выдайте доступ"
+    }
+
+    val controller = remember(feedbackPlayer, settings, calibrationProfile) {
+        TrainingController(
+            recognizer = createRecognizer(settings.inputMode, settings, calibrationProfile),
+            inputMode = settings.inputMode,
+            feedbackPlayer = feedbackPlayer,
+        )
+    }
+
+    val needsImu = settings.inputMode == InputCondition.THRESHOLD || settings.inputMode == InputCondition.DTW
+    if (needsImu && lifecycle != null) {
+        LaunchedEffect(lifecycle, controller) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                val listener: (ru.nsu.vrmp.shaman.core.input.ImuFrame) -> Unit = { frame ->
+                    mainExecutor.execute { controller.onInputFrame(frame) }
+                }
+                imuStream.addListener(listener)
+                imuStream.start()
+                try {
+                    awaitCancellation()
+                } finally {
+                    imuStream.removeListener(listener)
+                    imuStream.stop()
+                }
+            }
+        }
+    }
+
+    val lifecycleOwner = LocalView.current.findViewTreeLifecycleOwner()
+    if (settings.inputMode == InputCondition.CAMERA && cameraGranted && lifecycleOwner != null) {
+        DisposableEffect(lifecycleOwner, controller) {
+            val camera = HandCamera(
+                context = context,
+                owner = lifecycleOwner,
+                onPreview = { preview ->
+                    cameraError = null
+                    controller.onInputFrame(preview.result.frame)
+                },
+                onError = {
+                    cameraError = "Ошибка камеры или MediaPipe"
+                },
+            )
+            camera.start()
+            onDispose { camera.close() }
+        }
+    }
+
+    val cameraWarning = when {
+        settings.inputMode != InputCondition.CAMERA -> null
+        !cameraGranted -> "Для тренировки жестов камеры нужен доступ к камере"
+        cameraError != null -> cameraError
+        else -> null
     }
 
     TrainingScreen(
         state = controller.uiState,
         onPracticeGesture = controller::onTouchPractice,
         onRestart = controller::restart,
+        onBack = onBack,
+        cameraWarning = cameraWarning,
+        onRequestCamera = if (settings.inputMode == InputCondition.CAMERA && !cameraGranted) {
+            { requestCamera.launch(Manifest.permission.CAMERA) }
+        } else {
+            null
+        },
         modifier = modifier,
     )
 }
@@ -68,6 +167,9 @@ fun TrainingScreen(
     onPracticeGesture: (Gesture) -> Unit,
     onRestart: () -> Unit,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
+    cameraWarning: String? = null,
+    onRequestCamera: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val training = state.training
@@ -81,22 +183,67 @@ fun TrainingScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "Тренировка",
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.onSurface,
+        val headerTitle = "Тренировка · ${inputModeChipLabel(state.inputMode)}"
+        if (onBack != null) {
+            ScreenHeader(
+                title = headerTitle,
+                onBack = onBack,
+                trailing = {
+                    OutlinedButton(
+                        onClick = onRestart,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) {
+                        Text("Сбросить")
+                    }
+                },
             )
-            OutlinedButton(
-                onClick = onRestart,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                modifier = Modifier.heightIn(min = 48.dp),
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Сбросить")
+                Text(
+                    text = headerTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onSurface,
+                )
+                OutlinedButton(
+                    onClick = onRestart,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Сбросить")
+                }
+            }
+        }
+
+        if (cameraWarning != null) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = colors.errorContainer,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = cameraWarning,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onErrorContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (onRequestCamera != null) {
+                        TextButton(onClick = onRequestCamera) {
+                            Text("Разрешить")
+                        }
+                    }
+                }
             }
         }
 

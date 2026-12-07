@@ -4,6 +4,8 @@ import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import ru.nsu.vrmp.shaman.core.calibration.CalibrationProfile
+import ru.nsu.vrmp.shaman.core.experiment.InputCondition
 import ru.nsu.vrmp.shaman.core.feedback.CommandFeedbackKind
 import ru.nsu.vrmp.shaman.core.feedback.FeedbackPlanner
 import ru.nsu.vrmp.shaman.core.game.CommandErrorReason
@@ -12,13 +14,20 @@ import ru.nsu.vrmp.shaman.core.game.GameConfig
 import ru.nsu.vrmp.shaman.core.game.GameEngine
 import ru.nsu.vrmp.shaman.core.game.GameState
 import ru.nsu.vrmp.shaman.core.game.SpiritType
+import ru.nsu.vrmp.shaman.core.input.HandFrame
+import ru.nsu.vrmp.shaman.core.input.ImuFrame
 import ru.nsu.vrmp.shaman.core.input.TouchAction
 import ru.nsu.vrmp.shaman.core.input.TouchFrame
+import ru.nsu.vrmp.shaman.core.math.Quat
+import ru.nsu.vrmp.shaman.core.orientation.HeadingTracker
 import ru.nsu.vrmp.shaman.core.recognition.Gesture
+import ru.nsu.vrmp.shaman.core.recognition.GestureRecognizer
 import ru.nsu.vrmp.shaman.core.recognition.RecognizerEvent
 import ru.nsu.vrmp.shaman.core.recognition.TouchRecognizer
 import ru.nsu.vrmp.shaman.feedback.FeedbackPlayer
 import ru.nsu.vrmp.shaman.feedback.NoOpFeedbackPlayer
+import ru.nsu.vrmp.shaman.settings.AppSettings
+import ru.nsu.vrmp.shaman.settings.createRecognizer
 
 enum class BannerTone {
     NEUTRAL,
@@ -26,6 +35,14 @@ enum class BannerTone {
     WARNING,
     ERROR,
 }
+
+data class DebugTelemetry(
+    val linAccNorm: Double? = null,
+    val gyroNorm: Double? = null,
+    val yawDeg: Double = 0.0,
+    val handPresent: Boolean? = null,
+    val lastEventText: String = "—",
+)
 
 data class GameUiState(
     val roundNumber: Int,
@@ -35,19 +52,29 @@ data class GameUiState(
     val bannerTitle: String,
     val bannerSubtitle: String,
     val bannerTone: BannerTone,
+    val inputMode: InputCondition = InputCondition.TOUCH,
+    val debugOverlayEnabled: Boolean = false,
+    val debugTelemetry: DebugTelemetry = DebugTelemetry(),
 )
 
 /**
- * Coordinates touch input ([TouchRecognizer] -> [TouchCommandArbiter] -> [GameEngine])
+ * Coordinates all 4 input modes ([TouchRecognizer], [ThresholdRecognizer], [DtwRecognizer],
+ * [CameraRecognizer]) + [HeadingTracker] -> [TouchCommandArbiter] -> [GameEngine]
  * and exposes immutable [GameUiState] for Compose.
  */
 class GameController(
     private val clockNanos: () -> Long = { SystemClock.elapsedRealtimeNanos() },
     private val feedbackPlayer: FeedbackPlayer = NoOpFeedbackPlayer,
     private val config: GameConfig = GameConfig(),
+    val inputMode: InputCondition = InputCondition.TOUCH,
+    private val settings: AppSettings = AppSettings(inputMode = inputMode),
+    calibrationProfile: CalibrationProfile? = null,
+    recognizer: GestureRecognizer = createRecognizer(inputMode, settings, calibrationProfile),
 ) {
     private val engine = GameEngine()
-    private val touchRecognizer = TouchRecognizer()
+    private val activeRecognizer: GestureRecognizer = recognizer
+    private val touchFallbackRecognizer = TouchRecognizer()
+    private val headingTracker = HeadingTracker(calibrationProfile?.zeroHeadingRotation ?: Quat.IDENTITY)
     private val arbiter = TouchCommandArbiter()
     private val feedbackPlanner = FeedbackPlanner()
 
@@ -56,8 +83,9 @@ class GameController(
     private var scannerYawRad = 0.0
     private var proximityCovered = false
     private var bannerTitle = "Ищите духов"
-    private var bannerSubtitle = "Свайпайте по радару, чтобы навести луч (±15°)"
+    private var bannerSubtitle = defaultModeHint(inputMode)
     private var bannerTone = BannerTone.NEUTRAL
+    private var debugTelemetry = DebugTelemetry()
 
     var uiState by mutableStateOf(startRound(config.initialMana))
         private set
@@ -121,9 +149,10 @@ class GameController(
 
     fun onSwipeScan(deltaYawRad: Double) {
         val now = clockNanos()
-        // Forward scan frame through TouchRecognizer so the input pipeline stays uniform.
-        touchRecognizer.onFrame(TouchFrame(now, TouchAction.Scan(deltaYawRad)))
+        val rec = if (inputMode == InputCondition.TOUCH) activeRecognizer else touchFallbackRecognizer
+        rec.onFrame(TouchFrame(now, TouchAction.Scan(deltaYawRad)))
         scannerYawRad = GameEngine.normalizeAngleRad(scannerYawRad + deltaYawRad)
+        debugTelemetry = debugTelemetry.copy(yawDeg = Math.toDegrees(scannerYawRad))
         val gameResult = engine.update(now, scannerYawRad)
         val arbiterSnap = arbiter.advance(now)
         if (!gameResult.state.finished) {
@@ -136,14 +165,58 @@ class GameController(
         uiState = uiState.copy(
             game = gameResult.state,
             arbiter = arbiterSnap,
+            debugTelemetry = debugTelemetry,
         )
+    }
+
+    fun onImuFrame(frame: ImuFrame) {
+        if (inputMode == InputCondition.TOUCH) return
+        scannerYawRad = headingTracker.update(frame)
+        debugTelemetry = debugTelemetry.copy(
+            linAccNorm = frame.linAcc.norm(),
+            gyroNorm = frame.gyro.norm(),
+            yawDeg = Math.toDegrees(scannerYawRad),
+        )
+        val gameResult = engine.update(frame.tNanos, scannerYawRad)
+        if (inputMode == InputCondition.THRESHOLD || inputMode == InputCondition.DTW) {
+            val events = activeRecognizer.onFrame(frame)
+            processRecognizerEvents(events, frame.tNanos)
+        } else {
+            arbiter.advance(frame.tNanos)
+        }
+        if (!gameResult.state.finished) {
+            feedbackPlanner.poll(
+                proximity = gameResult.state.beamProximity,
+                attackActive = gameResult.state.pendingAttack != null,
+                tNanos = frame.tNanos,
+            )?.let(feedbackPlayer::play)
+        }
+        publishState(frame.tNanos)
+    }
+
+    fun onHandFrame(frame: HandFrame) {
+        debugTelemetry = debugTelemetry.copy(handPresent = frame.present)
+        if (inputMode != InputCondition.CAMERA) {
+            uiState = uiState.copy(debugTelemetry = debugTelemetry)
+            return
+        }
+        val events = activeRecognizer.onFrame(frame)
+        processRecognizerEvents(events, frame.tNanos)
+        publishState(frame.tNanos)
     }
 
     fun onGestureButton(gesture: Gesture) {
         val now = clockNanos()
-        val events = touchRecognizer.onFrame(TouchFrame(now, TouchAction.Press(gesture)))
-        arbiter.advance(now)
+        val rec = if (inputMode == InputCondition.TOUCH) activeRecognizer else touchFallbackRecognizer
+        val events = rec.onFrame(TouchFrame(now, TouchAction.Press(gesture)))
+        processRecognizerEvents(events, now)
+        publishState(now)
+    }
+
+    private fun processRecognizerEvents(events: List<RecognizerEvent>, tNanos: Long) {
+        arbiter.advance(tNanos)
         for (event in events) {
+            debugTelemetry = debugTelemetry.copy(lastEventText = formatRecognizerEvent(event))
             if (event is RecognizerEvent.Candidate) {
                 feedbackPlayer.play(FeedbackPlanner.commandCue(CommandFeedbackKind.CANDIDATE))
             }
@@ -154,15 +227,20 @@ class GameController(
                 feedbackPlayer.play(FeedbackPlanner.commandCue(CommandFeedbackKind.ERROR))
             }
         }
-        val state = engine.currentState()
+    }
+
+    private fun publishState(now: Long) {
         uiState = GameUiState(
             roundNumber = roundNumber,
             seed = currentSeed,
-            game = state,
+            game = engine.currentState(),
             arbiter = arbiter.snapshot(now),
             bannerTitle = bannerTitle,
             bannerSubtitle = bannerSubtitle,
             bannerTone = bannerTone,
+            inputMode = inputMode,
+            debugOverlayEnabled = settings.debugOverlayEnabled,
+            debugTelemetry = debugTelemetry,
         )
     }
 
@@ -215,10 +293,11 @@ class GameController(
 
     private fun startRound(initialMana: Int): GameUiState {
         val now = clockNanos()
-        touchRecognizer.reset()
+        activeRecognizer.reset()
+        touchFallbackRecognizer.reset()
         arbiter.reset()
         feedbackPlanner.reset()
-        scannerYawRad = 0.0
+        scannerYawRad = if (inputMode == InputCondition.TOUCH) 0.0 else headingTracker.currentYawRad
         val started = engine.startRound(
             seed = currentSeed,
             startNanos = now,
@@ -226,7 +305,7 @@ class GameController(
         )
         val game = if (proximityCovered) engine.setHidden(true, now).state else started.state
         bannerTitle = "Раунд начался"
-        bannerSubtitle = "Свайпайте по радару, чтобы найти духа в конусе ±15°"
+        bannerSubtitle = defaultModeHint(inputMode)
         bannerTone = BannerTone.NEUTRAL
         return GameUiState(
             roundNumber = roundNumber,
@@ -236,6 +315,9 @@ class GameController(
             bannerTitle = bannerTitle,
             bannerSubtitle = bannerSubtitle,
             bannerTone = bannerTone,
+            inputMode = inputMode,
+            debugOverlayEnabled = settings.debugOverlayEnabled,
+            debugTelemetry = debugTelemetry,
         )
     }
 
@@ -246,5 +328,21 @@ class GameController(
         CommandErrorReason.NO_MANA -> "Недостаточно маны"
         CommandErrorReason.ROUND_FINISHED -> "Раунд уже завершён"
         CommandErrorReason.INVALID_COMMAND -> "Недопустимая команда"
+    }
+
+    private fun formatRecognizerEvent(event: RecognizerEvent): String = when (event) {
+        is RecognizerEvent.Candidate -> "CANDIDATE ${event.gesture.name}"
+        is RecognizerEvent.Detected -> "DETECTED ${event.gesture.name}"
+        is RecognizerEvent.Rejected -> "REJECTED (${event.reason})"
+    }
+
+    companion object {
+        fun defaultModeHint(mode: InputCondition): String = when (mode) {
+            InputCondition.TOUCH -> "Свайпайте по радару, чтобы найти духа в конусе ±15°"
+            InputCondition.THRESHOLD,
+            InputCondition.DTW,
+            -> "Поворачивайте телефон для сканирования · Рывок — поймать · Круг — изгнать · Встряска — отмена"
+            InputCondition.CAMERA -> "Поворачивайте телефон для сканирования · Кулак — поймать · Круг — изгнать · Взмах — отмена"
+        }
     }
 }

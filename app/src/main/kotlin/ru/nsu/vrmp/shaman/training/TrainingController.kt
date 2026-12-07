@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import ru.nsu.vrmp.shaman.core.experiment.InputCondition
 import ru.nsu.vrmp.shaman.core.feedback.CommandFeedbackKind
 import ru.nsu.vrmp.shaman.core.feedback.FeedbackPlanner
 import ru.nsu.vrmp.shaman.core.input.InputFrame
@@ -24,6 +25,7 @@ data class TrainingUiState(
     val bannerTitle: String,
     val bannerSubtitle: String,
     val bannerTone: BannerTone,
+    val inputMode: InputCondition = InputCondition.TOUCH,
 )
 
 /**
@@ -31,6 +33,7 @@ data class TrainingUiState(
  */
 class TrainingController(
     recognizer: GestureRecognizer = TouchRecognizer(),
+    val inputMode: InputCondition = InputCondition.TOUCH,
     private val clockNanos: () -> Long = { SystemClock.elapsedRealtimeNanos() },
     private val feedbackPlayer: FeedbackPlayer = NoOpFeedbackPlayer,
 ) {
@@ -122,6 +125,7 @@ class TrainingController(
             bannerTitle = title,
             bannerSubtitle = subtitle,
             bannerTone = tone,
+            inputMode = inputMode,
         )
     }
 }

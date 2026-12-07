@@ -76,10 +76,22 @@ interface GestureRecognizer {
   спавн духов по фиксированному сиду (`SpiritSpawner`), видимость только в конусе сканера
   (±15°, при тумане ±7.5°), проверка команд и откат по `commandId`, жизни/мана/ловушки/атаки
   и их отключение в `experimentMode`.
-- Экран игры и тач-управление (`app/.../ui/game/GameScreen.kt`, `RadarArcCanvas.kt`, `game/GameController.kt`,
+- Навигация, главное меню и настройки (`app/.../MainActivity.kt`, `settings/AppSettings.kt`,
+  `ui/menu/MenuScreen.kt`, `ui/settings/SettingsScreen.kt`, `ui/components/ScreenHeader.kt`):
+  стартовый экран — `MenuScreen` (Material 3 Expressive, `ShamanTheme`) с переходом в игру, тренировку,
+  эксперимент, запись датасета, калибровку и настройки; системная кнопка «Назад» (`BackHandler`) и общий
+  верхний заголовок `ScreenHeader` на всех дочерних экранах. Профиль распознавателя (`AppSettings`:
+  активный режим ввода, порог рывка, угол круга изгнания, порог DTW, флаг отладочного оверлея) хранится
+  в `filesDir/app_settings.properties` через `FileSettingsStore`, а фабрика `createRecognizer()` строит
+  `TouchRecognizer`, `ThresholdRecognizer`, `DtwRecognizer` (с эталонами `DtwTemplate.fromCalibration`)
+  или `CameraRecognizer`.
+- Экран игры и 4 способа ввода (`app/.../ui/game/GameScreen.kt`, `RadarArcCanvas.kt`, `game/GameController.kt`,
   `game/TouchCommandArbiter.kt`, `ui/theme/Theme.kt`): тема Material 3 Expressive (`ShamanTheme`),
-  радар-дуга с отображением только духов в конусе и поворотом свайпом, кнопки «Поймать» / «Изгнать» / «Отмена»,
-  маршрутизация тача через `TouchRecognizer` и `TouchCommandArbiter` (адаптер над `:core` `CommandArbiter`).
+  радар-дуга с отображением только духов в конусе; в режиме `TOUCH` — поворот свайпом и кнопки «Поймать» /
+  «Изгнать» / «Отмена»; в `THRESHOLD` / `DTW` — поток `AndroidImuStream` → `HeadingTracker` (с калибровкой нуля)
+  и активный распознаватель → `TouchCommandArbiter` (`CommandArbiter`) → `GameEngine`; в `CAMERA` — одновременно
+  `AndroidImuStream` (для сканирования азимута) и `HandCamera` (`HandFrame` → `CameraRecognizer`).
+  При включённом `debugOverlayEnabled` выводится компактный оверлей телеметрии IMU/руки и фазы арбитра.
 - Дополнительный ввод игры (`app/.../sensors/AndroidGameSensors.kt`, `AndroidFogMicrophone.kt`):
   `TYPE_PROXIMITY` обновляет укрытие, `ACTION_POWER_CONNECTED` активирует алтарь между раундами,
   `MainActivity` передаёт нажатия громкости в `GameController` во время активного раунда.
@@ -92,11 +104,14 @@ interface GestureRecognizer {
   расчёт интервала, амплитуды и тона ∝ близости луча к духу, паттерны откликов `CANDIDATE` / `CONFIRMED` /
   `CANCELLED` / `ERROR` / `ATTACK`, воспроизведение через `Vibrator` и синтез тонов в `AudioTrack`.
 - Тренажёр жестов (`core/.../training/GestureTrainer.kt`, `app/.../training/TrainingController.kt`,
-  `app/.../ui/training/TrainingScreen.kt`): 3 успешных повтора на каждый жест с подсказками и подсчётом попыток.
+  `app/.../ui/training/TrainingScreen.kt`): 3 успешных повтора на каждый жест с подсказками и подсчётом попыток;
+  подключает выбранный в `AppSettings` распознаватель и потоки `AndroidImuStream` / `HandCamera` (с сохранением тач-кнопок).
 - Режим эксперимента (`core/.../experiment/ExperimentProtocol.kt`, `app/.../experiment/ExperimentController.kt`,
   `app/.../ui/experiment/ExperimentScreen.kt`): сбалансированный латинский квадрат Уильямса 4×4,
   1 мин тренировка (сид `1001`, флаг `is_training` в логе) + 3×60 с измеряемых раундов по сидам позиции (`1101..1403`),
-  агрегация `BlockResult` после 3-го раунда, отключение доп. событий и единый `ExperimentLogSink` (подключается к `SessionRecorder.asExperimentLogSink()`).
+  автоматическое переключение распознавателя и потоков (`TOUCH` / `THRESHOLD` / `DTW` / `CAMERA`) под `block.condition`,
+  запись каждого блока через `SessionRecorder` (`meta.json`, `imu.csv`, `hand.csv`, `events.jsonl` через `asExperimentLogSink()`),
+  агрегация `BlockResult` после 3-го раунда, отключение доп. событий и кнопка «Экспортировать» ZIP на экране итогов.
 - Запись и экспорт сессий (`core/.../recording/SessionRecorder.kt`, `SessionModels.kt`, `SessionJson.kt`,
   `SessionArchive.kt`, `app/.../recording/AndroidSessionStorage.kt`, `SessionShareHelper.kt`):
   буферизованная запись `meta.json`, `imu.csv`, `hand.csv`, `labels.csv` и `events.jsonl` в `:core` без Android-зависимостей,
@@ -106,7 +121,7 @@ interface GestureRecognizer {
   `app/.../ui/dataset/DatasetScreen.kt`): детерминированный автомат по монотонному `tNanos` для
   серий жестов (3 жеста × 3 скорости, отсчёт 3 с, окно записи 2.5 с, подтверждение или повтор)
   и нулевых записей (`walk`, `table`, `pocket`, `typing`, по умолчанию 2 мин, `gesture="null"`),
-  запись в `SessionRecorder` (`labels.csv`, `imu.csv`, хук для `HandFrame`) и экспорт ZIP.
+  запись в `SessionRecorder` (`labels.csv`, `imu.csv` и опционально `hand.csv` через `HandCamera` при наличии разрешения камеры) и экспорт ZIP.
 - Калибровка (`core/.../calibration/CalibrationManager.kt`, `app/.../calibration/CalibrationController.kt`,
   `FileCalibrationStore`, `ImuSampler`, `app/.../ui/calibration/CalibrationScreen.kt`): нулевое направление,
   запись по 5 эталонов каждого IMU-жеста для DTW, проверка камеры и освещения, сохранение профиля в `filesDir`.

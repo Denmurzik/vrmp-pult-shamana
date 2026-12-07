@@ -36,62 +36,128 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import ru.nsu.vrmp.shaman.camera.HandCamera
+import ru.nsu.vrmp.shaman.core.calibration.CalibrationProfile
+import ru.nsu.vrmp.shaman.core.experiment.InputCondition
 import ru.nsu.vrmp.shaman.core.game.GameConfig
 import ru.nsu.vrmp.shaman.core.game.SpiritType
 import ru.nsu.vrmp.shaman.core.game.TrapType
 import ru.nsu.vrmp.shaman.core.recognition.Gesture
 import ru.nsu.vrmp.shaman.feedback.AndroidFeedbackPlayer
 import ru.nsu.vrmp.shaman.game.BannerTone
+import ru.nsu.vrmp.shaman.game.DebugTelemetry
 import ru.nsu.vrmp.shaman.game.GameController
 import ru.nsu.vrmp.shaman.game.GameUiState
 import ru.nsu.vrmp.shaman.sensors.AndroidFogMicrophone
 import ru.nsu.vrmp.shaman.sensors.AndroidGameSensors
+import ru.nsu.vrmp.shaman.sensors.AndroidImuStream
+import ru.nsu.vrmp.shaman.settings.AppSettings
+import ru.nsu.vrmp.shaman.settings.inputModeChipLabel
+import ru.nsu.vrmp.shaman.ui.components.ScreenHeader
 import ru.nsu.vrmp.shaman.ui.theme.ShamanTheme
 import java.util.Locale
 
 @Composable
-internal fun GameRoute(lifecycle: Lifecycle, setVolumeHandler: ((() -> Boolean)?) -> Unit) {
+internal fun GameRoute(
+    lifecycle: Lifecycle,
+    setVolumeHandler: ((() -> Boolean)?) -> Unit,
+    settings: AppSettings = AppSettings(),
+    calibrationProfile: CalibrationProfile? = null,
+    onBack: (() -> Unit)? = null,
+) {
     val context = LocalContext.current.applicationContext
+    val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
     val sensors = remember(context) { AndroidGameSensors(context) }
+    val imuStream = remember(context) { AndroidImuStream(context) }
     val hasMicrophone = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) }
     var microphoneGranted by remember { mutableStateOf(AndroidFogMicrophone.hasPermission(context)) }
     val requestMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         microphoneGranted = it
+    }
+    var cameraGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var cameraError by remember { mutableStateOf<String?>(null) }
+    val requestCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        cameraGranted = granted
+        cameraError = if (granted) null else "Нет доступа к камере — жесты руки недоступны"
     }
     val feedbackPlayer = remember(context) { AndroidFeedbackPlayer(context) }
     DisposableEffect(feedbackPlayer) {
         onDispose { feedbackPlayer.release() }
     }
 
-    val controller = remember(feedbackPlayer, sensors) {
+    val controller = remember(feedbackPlayer, sensors, settings, calibrationProfile) {
         val config = GameConfig()
         GameController(
             feedbackPlayer = feedbackPlayer,
             config = if (sensors.hasProximitySensor) config else config.copy(attackDelayNanos = Long.MAX_VALUE),
+            inputMode = settings.inputMode,
+            settings = settings,
+            calibrationProfile = calibrationProfile,
         )
     }
     val state = controller.uiState
     val game = state.game
 
-    LaunchedEffect(lifecycle, controller) {
+    LaunchedEffect(lifecycle, controller, settings.inputMode) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             microphoneGranted = AndroidFogMicrophone.hasPermission(context)
+            cameraGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
             val subscription = sensors.subscribe(controller::onProximityChanged, controller::onChargerConnected)
             setVolumeHandler(controller::onVolumePressed)
+            val imuListener: (ru.nsu.vrmp.shaman.core.input.ImuFrame) -> Unit = { frame ->
+                mainExecutor.execute { controller.onImuFrame(frame) }
+            }
+            val needsImu = settings.inputMode != InputCondition.TOUCH
+            if (needsImu) {
+                imuStream.addListener(imuListener)
+                imuStream.start()
+            }
             try {
                 awaitCancellation()
             } finally {
                 setVolumeHandler(null)
                 subscription.close()
+                if (needsImu) {
+                    imuStream.removeListener(imuListener)
+                    imuStream.stop()
+                }
                 controller.onProximityChanged(false)
             }
+        }
+    }
+
+    val lifecycleOwner = LocalView.current.findViewTreeLifecycleOwner()
+    if (settings.inputMode == InputCondition.CAMERA && cameraGranted && lifecycleOwner != null) {
+        DisposableEffect(lifecycleOwner, controller) {
+            val camera = HandCamera(
+                context = context,
+                owner = lifecycleOwner,
+                onPreview = { preview ->
+                    cameraError = null
+                    controller.onHandFrame(preview.result.frame)
+                },
+                onError = {
+                    cameraError = "Ошибка фронтальной камеры или MediaPipe"
+                },
+            )
+            camera.start()
+            onDispose { camera.close() }
         }
     }
 
@@ -116,6 +182,13 @@ internal fun GameRoute(lifecycle: Lifecycle, setVolumeHandler: ((() -> Boolean)?
         }
     }
 
+    val cameraWarning = when {
+        settings.inputMode != InputCondition.CAMERA -> null
+        !cameraGranted -> "Для режима «Камера» нужен доступ к фронтальной камере"
+        cameraError != null -> cameraError
+        else -> null
+    }
+
     GameScreen(
         state = state,
         onSwipeScan = controller::onSwipeScan,
@@ -123,9 +196,16 @@ internal fun GameRoute(lifecycle: Lifecycle, setVolumeHandler: ((() -> Boolean)?
         onBanish = { controller.onGestureButton(Gesture.BANISH) },
         onCancel = { controller.onGestureButton(Gesture.CANCEL) },
         onNewRound = controller::startNewRound,
+        onBack = onBack,
         microphoneEnabled = hasMicrophone && microphoneGranted,
         onEnableMicrophone = if (hasMicrophone && !microphoneGranted) {
             { requestMicrophone.launch(Manifest.permission.RECORD_AUDIO) }
+        } else {
+            null
+        },
+        cameraWarning = cameraWarning,
+        onRequestCamera = if (settings.inputMode == InputCondition.CAMERA && !cameraGranted) {
+            { requestCamera.launch(Manifest.permission.CAMERA) }
         } else {
             null
         },
@@ -141,8 +221,11 @@ fun GameScreen(
     onCancel: () -> Unit,
     onNewRound: () -> Unit,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
     microphoneEnabled: Boolean = false,
     onEnableMicrophone: (() -> Unit)? = null,
+    cameraWarning: String? = null,
+    onRequestCamera: (() -> Unit)? = null,
 ) {
     val game = state.game
     val colors = MaterialTheme.colorScheme
@@ -157,22 +240,67 @@ fun GameScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "Раунд ${state.roundNumber} · тач",
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.onSurface,
+        val titleText = "Раунд ${state.roundNumber} · ${inputModeChipLabel(state.inputMode)}"
+        if (onBack != null) {
+            ScreenHeader(
+                title = titleText,
+                onBack = onBack,
+                trailing = {
+                    OutlinedButton(
+                        onClick = onNewRound,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) {
+                        Text("Заново")
+                    }
+                },
             )
-            OutlinedButton(
-                onClick = onNewRound,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                modifier = Modifier.heightIn(min = 48.dp),
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Заново")
+                Text(
+                    text = titleText,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onSurface,
+                )
+                OutlinedButton(
+                    onClick = onNewRound,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Заново")
+                }
+            }
+        }
+
+        if (cameraWarning != null) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = colors.errorContainer,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = cameraWarning,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onErrorContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (onRequestCamera != null) {
+                        TextButton(onClick = onRequestCamera) {
+                            Text("Разрешить")
+                        }
+                    }
+                }
             }
         }
 
@@ -255,6 +383,14 @@ fun GameScreen(
         // Command feedback & undo window banner
         CommandBanner(state = state)
 
+        if (state.debugOverlayEnabled) {
+            DebugOverlayCard(
+                inputMode = state.inputMode,
+                arbiterPhase = state.arbiter.phase.name,
+                telemetry = state.debugTelemetry,
+            )
+        }
+
         if (game.finished) {
             RoundSummaryCard(
                 score = game.score,
@@ -265,7 +401,7 @@ fun GameScreen(
                 maxMana = game.maxMana,
                 onNewRound = onNewRound,
             )
-        } else {
+        } else if (state.inputMode == InputCondition.TOUCH) {
             // Touch controls routed through TouchRecognizer -> CommandArbiter -> GameEngine
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -304,9 +440,76 @@ fun GameScreen(
             ) {
                 Text(undoLabel)
             }
+        } else {
+            // Gesture mode hints (IMU / Camera)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = colors.surfaceContainer,
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = if (state.inputMode == InputCondition.CAMERA) {
+                            "Жесты руки: кулак — Поймать · круг — Изгнать · взмах — Отмена"
+                        } else {
+                            "Жесты телефона: рывок вверх — Поймать · круг — Изгнать · встряска — Отмена"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                    if (state.arbiter.canCancel) {
+                        val secs = (state.arbiter.undoRemainingNanos / 1_000_000_000.0)
+                        Text(
+                            text = String.format(Locale.US, "Окно отмены: %.1f с", secs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primary,
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(4.dp))
+    }
+}
+
+@Composable
+private fun DebugOverlayCard(
+    inputMode: InputCondition,
+    arbiterPhase: String,
+    telemetry: DebugTelemetry,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = colors.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            val acc = telemetry.linAccNorm?.let { String.format(Locale.US, "%.2f", it) } ?: "—"
+            val gyro = telemetry.gyroNorm?.let { String.format(Locale.US, "%.2f", it) } ?: "—"
+            val hand = when (telemetry.handPresent) {
+                true -> "да"
+                false -> "нет"
+                null -> "—"
+            }
+            Text(
+                text = "DEBUG · ${inputMode.name} · Арбитр: $arbiterPhase · Yaw: ${String.format(Locale.US, "%.0f°", telemetry.yawDeg)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.primary,
+            )
+            Text(
+                text = "|acc|=$acc м/с² · |gyro|=$gyro рад/с · рука=$hand · ${telemetry.lastEventText}",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
     }
 }
 

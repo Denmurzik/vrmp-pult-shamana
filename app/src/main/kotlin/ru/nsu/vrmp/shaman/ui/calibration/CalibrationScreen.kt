@@ -61,10 +61,14 @@ import ru.nsu.vrmp.shaman.core.calibration.CalibrationStep
 import ru.nsu.vrmp.shaman.core.recognition.Gesture
 import ru.nsu.vrmp.shaman.feedback.AndroidFeedbackPlayer
 import ru.nsu.vrmp.shaman.game.BannerTone
+import ru.nsu.vrmp.shaman.ui.components.ScreenHeader
 import ru.nsu.vrmp.shaman.ui.theme.ShamanTheme
 
 @Composable
-fun CalibrationRoute(modifier: Modifier = Modifier) {
+fun CalibrationRoute(
+    onBack: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current.applicationContext
     val store = remember { FileCalibrationStore(context) }
     val sampler = remember { ImuSampler(context) }
@@ -144,6 +148,7 @@ fun CalibrationRoute(modifier: Modifier = Modifier) {
         },
         cameraButtonLabel = if (cameraActive) "Проверить камеру" else "Включить камеру",
         cameraCheckEnabled = !cameraActive || cameraPreview != null,
+        onBack = onBack,
         modifier = modifier,
     )
 }
@@ -159,6 +164,7 @@ fun CalibrationScreen(
     onSkipCamera: () -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
     cameraPanel: @Composable () -> Unit = {},
     cameraButtonLabel: String = "Проверить камеру",
     cameraCheckEnabled: Boolean = true,
@@ -173,6 +179,9 @@ fun CalibrationScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (onBack != null) {
+            ScreenHeader(title = "Калибровка", onBack = onBack)
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

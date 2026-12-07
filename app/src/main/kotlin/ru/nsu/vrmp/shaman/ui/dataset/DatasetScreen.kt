@@ -1,5 +1,9 @@
 package ru.nsu.vrmp.shaman.ui.dataset
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,18 +21,26 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.findViewTreeLifecycleOwner
 import kotlinx.coroutines.delay
 import ru.nsu.vrmp.shaman.calibration.ImuSampler
+import ru.nsu.vrmp.shaman.camera.HandCamera
 import ru.nsu.vrmp.shaman.core.dataset.DatasetCaptureMode
 import ru.nsu.vrmp.shaman.core.dataset.DatasetCapturePhase
 import ru.nsu.vrmp.shaman.core.dataset.DatasetCaptureSession
@@ -39,11 +51,15 @@ import ru.nsu.vrmp.shaman.dataset.DatasetController
 import ru.nsu.vrmp.shaman.dataset.DatasetUiState
 import ru.nsu.vrmp.shaman.feedback.AndroidFeedbackPlayer
 import ru.nsu.vrmp.shaman.game.BannerTone
+import ru.nsu.vrmp.shaman.ui.components.ScreenHeader
 import ru.nsu.vrmp.shaman.ui.theme.ShamanTheme
 import java.util.Locale
 
 @Composable
-fun DatasetRoute(modifier: Modifier = Modifier) {
+fun DatasetRoute(
+    onBack: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
     val activityContext = LocalContext.current
     val appContext = activityContext.applicationContext
     val sampler = remember { ImuSampler(appContext) }
@@ -56,6 +72,18 @@ fun DatasetRoute(modifier: Modifier = Modifier) {
         )
     }
 
+    var cameraGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var cameraError by remember { mutableStateOf<String?>(null) }
+    val requestCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        cameraGranted = granted
+        cameraError = if (granted) null else "Камера не подключена — записывается только IMU"
+    }
+
     DisposableEffect(sampler, feedbackPlayer, controller) {
         sampler.onImuFrame = controller::onImuFrame
         sampler.startListening()
@@ -64,6 +92,25 @@ fun DatasetRoute(modifier: Modifier = Modifier) {
             sampler.stopListening()
             controller.close()
             feedbackPlayer.release()
+        }
+    }
+
+    val lifecycleOwner = LocalView.current.findViewTreeLifecycleOwner()
+    if (cameraGranted && lifecycleOwner != null) {
+        DisposableEffect(lifecycleOwner, controller) {
+            val camera = HandCamera(
+                context = appContext,
+                owner = lifecycleOwner,
+                onPreview = { preview ->
+                    cameraError = null
+                    controller.onHandFrame(preview.result.frame)
+                },
+                onError = {
+                    cameraError = "Камера недоступна — записывается только IMU"
+                },
+            )
+            camera.start()
+            onDispose { camera.close() }
         }
     }
 
@@ -91,6 +138,14 @@ fun DatasetRoute(modifier: Modifier = Modifier) {
         onConfirm = controller::onConfirmTrial,
         onRepeat = controller::onRepeatTrial,
         onExportZip = { controller.onExportZip(activityContext) },
+        onBack = onBack,
+        cameraAttached = cameraGranted && cameraError == null,
+        cameraNote = cameraError,
+        onRequestCamera = if (!cameraGranted) {
+            { requestCamera.launch(Manifest.permission.CAMERA) }
+        } else {
+            null
+        },
         modifier = modifier,
     )
 }
@@ -110,6 +165,10 @@ fun DatasetScreen(
     onRepeat: () -> Unit,
     onExportZip: () -> Unit,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
+    cameraAttached: Boolean = false,
+    cameraNote: String? = null,
+    onRequestCamera: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val capture = state.capture
@@ -123,6 +182,42 @@ fun DatasetScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (onBack != null) {
+            ScreenHeader(title = "Запись датасета", onBack = onBack)
+        }
+        if (onRequestCamera != null || cameraNote != null) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = colors.surfaceContainerHigh,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = cameraNote ?: "Камера не подключена (записывается только IMU)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (onRequestCamera != null) {
+                        TextButton(onClick = onRequestCamera) {
+                            Text("Подключить")
+                        }
+                    }
+                }
+            }
+        } else if (cameraAttached) {
+            Text(
+                text = "Камера активна · одновременная запись imu.csv + hand.csv",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.primary,
+            )
+        }
         Text(
             text = "Сбор размеченных записей",
             style = MaterialTheme.typography.titleMedium,

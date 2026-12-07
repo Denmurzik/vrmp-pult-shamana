@@ -236,6 +236,20 @@ object SessionJson {
                 "position" to entry.position,
                 "condition" to entry.condition.id,
                 "seed" to entry.seed,
+                "round_seeds" to entry.roundSeeds,
+            ),
+        )
+        is ExperimentLogEntry.RoundStarted -> SessionEventRecord(
+            tNanos = entry.tNanos,
+            source = "experiment",
+            type = "round_started",
+            payload = mapOf(
+                "participant_id" to entry.participantId,
+                "position" to entry.position,
+                "condition" to entry.condition.id,
+                "seed" to entry.seed,
+                "is_training" to entry.isTraining,
+                "round_index" to entry.roundIndex,
             ),
         )
         is ExperimentLogEntry.GameEventRecorded -> {
@@ -248,11 +262,30 @@ object SessionJson {
                     "participant_id" to entry.participantId,
                     "position" to entry.position,
                     "condition" to entry.condition.id,
+                    "is_training" to entry.isTraining,
+                    "round_index" to entry.roundIndex,
                     "event_type" to gameRecord.type,
                     "event_payload" to gameRecord.payload,
                 ),
             )
         }
+        is ExperimentLogEntry.RoundEnded -> SessionEventRecord(
+            tNanos = entry.tNanos,
+            source = "experiment",
+            type = "round_ended",
+            payload = mapOf(
+                "participant_id" to entry.participantId,
+                "position" to entry.position,
+                "condition" to entry.condition.id,
+                "seed" to entry.seed,
+                "is_training" to entry.isTraining,
+                "round_index" to entry.roundIndex,
+                "score" to entry.score,
+                "errors" to entry.errors,
+                "misses" to entry.misses,
+                "cancelled" to entry.cancelled,
+            ),
+        )
         is ExperimentLogEntry.BlockEnded -> SessionEventRecord(
             tNanos = entry.tNanos,
             source = "experiment",
@@ -266,6 +299,7 @@ object SessionJson {
                 "errors" to entry.result.errors,
                 "misses" to entry.result.misses,
                 "cancelled" to entry.result.cancelled,
+                "rounds_completed" to entry.result.rounds.size,
             ),
         )
     }

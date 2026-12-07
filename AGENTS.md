@@ -17,7 +17,8 @@
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — модули, интерфейсы, формат записей.
 - [docs/ROADMAP.md](docs/ROADMAP.md) — роли, этапы, критерии приёмки.
 - [docs/DECISIONS.md](docs/DECISIONS.md) — принятые решения. Не пересматривай их молча.
-- [analysis/README.md](analysis/README.md) — подготовка наблюдений и запуск статистики пользовательского теста.
+- [docs/report/REPORT.md](docs/report/REPORT.md) — шаблон отчёта защиты RnD-проекта с маркерами автозаполнения.
+- [analysis/README.md](analysis/README.md) — офлайн-анализ `:bench`, статистика пользовательского теста и сборка `.pptx`-презентации.
 
 ## Структура
 
@@ -26,7 +27,7 @@
 | `core/` | Распознаватели, арбитр команд, игровая логика, форматы | Kotlin/JVM, JUnit 6 |
 | `app/` | Android-приложение | Kotlin, Compose + Material 3 Expressive, CameraX, MediaPipe Tasks |
 | `bench/` | Офлайн-прогон распознавателей по записям | Kotlin/JVM CLI |
-| `analysis/` | Статистика и графики | Python 3.12, pandas, scipy, matplotlib |
+| `analysis/` | Офлайн-анализ, статистика, графики и сборка `.pptx` | Python 3.12+, pandas, scipy, matplotlib, python-pptx |
 | `data/` | Записи (в git только `data/samples/`) | CSV/JSONL |
 | `docs/` | Документация | Markdown |
 
@@ -37,7 +38,8 @@
 ./gradlew :bench:test           # юнит-тесты офлайн-бенчмарка
 ./gradlew :bench:run --args="--input data/samples --recognizer touch --out build/bench-out"  # офлайн-бенчмарк
 ./gradlew :app:assembleDebug    # сборка APK
-cd analysis && python -m pip install -r requirements.txt
+python -m pip install -r analysis/requirements.txt
+python -m unittest discover -s analysis -v  # юнит-тесты Python-аналитики и генератора презентации
 ```
 
 Gradle-сборка тяжёлая: не запускай несколько сборок параллельно, предпочитай `:core:test` полной сборке.

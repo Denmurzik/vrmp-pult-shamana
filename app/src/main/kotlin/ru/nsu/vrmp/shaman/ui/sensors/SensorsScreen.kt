@@ -54,6 +54,7 @@ import ru.nsu.vrmp.shaman.sensors.ImuSensorAvailability
 import ru.nsu.vrmp.shaman.sensors.ImuSignalBuffer
 import ru.nsu.vrmp.shaman.sensors.SensorsController
 import ru.nsu.vrmp.shaman.sensors.SensorsUiState
+import ru.nsu.vrmp.shaman.ui.components.ScreenHeader
 import ru.nsu.vrmp.shaman.ui.theme.ShamanTheme
 import java.util.Locale
 import kotlin.math.abs
@@ -72,7 +73,11 @@ private data class SignalChannelSpec(
 )
 
 @Composable
-fun SensorsRoute(lifecycle: Lifecycle, modifier: Modifier = Modifier) {
+fun SensorsRoute(
+    lifecycle: Lifecycle,
+    onBack: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
     val appContext = LocalContext.current.applicationContext
     val stream = remember { AndroidImuStream(appContext) }
     val controller = remember(stream) { SensorsController(stream) }
@@ -105,6 +110,7 @@ fun SensorsRoute(lifecycle: Lifecycle, modifier: Modifier = Modifier) {
         onTogglePause = controller::togglePause,
         onClear = controller::clearCharts,
         onCalibrateZero = controller::calibrateZeroHeading,
+        onBack = onBack,
         modifier = modifier,
     )
 }
@@ -117,6 +123,7 @@ fun SensorsScreen(
     onClear: () -> Unit,
     onCalibrateZero: () -> Unit,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val rates = state.rates
@@ -129,29 +136,45 @@ fun SensorsScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Сигналы IMU",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = colors.onSurface,
-                )
-                Text(
-                    text = "Синхронизация по SensorEvent.timestamp",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
-            }
-            OutlinedButton(
-                onClick = onClear,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                modifier = Modifier.heightIn(min = 48.dp),
+        if (onBack != null) {
+            ScreenHeader(
+                title = "Сигналы IMU",
+                onBack = onBack,
+                trailing = {
+                    OutlinedButton(
+                        onClick = onClear,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) {
+                        Text("Сброс")
+                    }
+                },
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Сброс")
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Сигналы IMU",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = "Синхронизация по SensorEvent.timestamp",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onClear,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Сброс")
+                }
             }
         }
 

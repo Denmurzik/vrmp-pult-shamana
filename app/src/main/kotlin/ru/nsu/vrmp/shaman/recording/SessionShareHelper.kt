@@ -36,4 +36,16 @@ object SessionShareHelper {
         context.startActivity(createShareIntent(context, zipFile, chooserTitle))
         return zipFile
     }
+
+    fun shareSessions(
+        context: Context,
+        storage: AndroidSessionStorage,
+        sessionDirs: List<File>,
+        archiveName: String,
+        chooserTitle: CharSequence = "Экспорт эксперимента",
+    ): File {
+        val zipFile = storage.exportSessionsZip(sessionDirs, archiveName)
+        context.startActivity(createShareIntent(context, zipFile, chooserTitle))
+        return zipFile
+    }
 }

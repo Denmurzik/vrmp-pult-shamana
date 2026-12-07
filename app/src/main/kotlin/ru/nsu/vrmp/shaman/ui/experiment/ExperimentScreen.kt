@@ -1,5 +1,9 @@
 package ru.nsu.vrmp.shaman.ui.experiment
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -18,35 +23,82 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import ru.nsu.vrmp.shaman.camera.HandCamera
+import ru.nsu.vrmp.shaman.core.calibration.CalibrationProfile
 import ru.nsu.vrmp.shaman.core.experiment.BlockPhase
 import ru.nsu.vrmp.shaman.core.experiment.ExperimentProtocol
+import ru.nsu.vrmp.shaman.core.experiment.InputCondition
 import ru.nsu.vrmp.shaman.core.recognition.Gesture
 import ru.nsu.vrmp.shaman.experiment.ExperimentController
 import ru.nsu.vrmp.shaman.experiment.ExperimentStage
 import ru.nsu.vrmp.shaman.experiment.ExperimentUiState
 import ru.nsu.vrmp.shaman.feedback.AndroidFeedbackPlayer
+import ru.nsu.vrmp.shaman.recording.AndroidSessionStorage
+import ru.nsu.vrmp.shaman.sensors.AndroidImuStream
+import ru.nsu.vrmp.shaman.settings.AppSettings
+import ru.nsu.vrmp.shaman.ui.components.ScreenHeader
 import ru.nsu.vrmp.shaman.ui.game.GameScreen
 import ru.nsu.vrmp.shaman.ui.theme.ShamanTheme
 
 @Composable
-fun ExperimentRoute(modifier: Modifier = Modifier) {
-    val context = LocalContext.current.applicationContext
-    val feedbackPlayer = remember { AndroidFeedbackPlayer(context) }
-    DisposableEffect(feedbackPlayer) {
-        onDispose { feedbackPlayer.release() }
+fun ExperimentRoute(
+    lifecycle: Lifecycle? = null,
+    settings: AppSettings = AppSettings(),
+    calibrationProfile: CalibrationProfile? = null,
+    onBack: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val activityContext = LocalContext.current
+    val appContext = activityContext.applicationContext
+    val mainExecutor = remember(appContext) { ContextCompat.getMainExecutor(appContext) }
+    val imuStream = remember(appContext) { AndroidImuStream(appContext) }
+    val storage = remember(appContext) { AndroidSessionStorage(appContext) }
+    val feedbackPlayer = remember { AndroidFeedbackPlayer(appContext) }
+
+    var cameraGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var cameraError by remember { mutableStateOf<String?>(null) }
+    val requestCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        cameraGranted = granted
+        cameraError = if (granted) null else "Нет доступа к камере для блока «Камера»"
     }
 
-    val controller = remember(feedbackPlayer) {
-        ExperimentController(feedbackPlayer = feedbackPlayer)
+    val controller = remember(feedbackPlayer, storage, settings, calibrationProfile) {
+        ExperimentController(
+            feedbackPlayer = feedbackPlayer,
+            settings = settings,
+            calibrationProfile = calibrationProfile,
+            sessionStorage = storage,
+        )
+    }
+    DisposableEffect(feedbackPlayer, controller) {
+        onDispose {
+            controller.close()
+            feedbackPlayer.release()
+        }
     }
     val state = controller.uiState
+    val activeCondition = state.activeGameUi?.inputMode ?: state.currentBlock?.condition
 
     LaunchedEffect(state.stage, state.activeGameUi?.seed, state.activeGameUi?.game?.finished) {
         while (
@@ -56,6 +108,52 @@ fun ExperimentRoute(modifier: Modifier = Modifier) {
             delay(50L)
             controller.tickBlock()
         }
+    }
+
+    val needsImu = state.isRunning && activeCondition != null && activeCondition != InputCondition.TOUCH
+    if (needsImu && lifecycle != null) {
+        LaunchedEffect(lifecycle, controller, activeCondition) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                val listener: (ru.nsu.vrmp.shaman.core.input.ImuFrame) -> Unit = { frame ->
+                    mainExecutor.execute { controller.onImuFrame(frame) }
+                }
+                imuStream.addListener(listener)
+                imuStream.start()
+                try {
+                    awaitCancellation()
+                } finally {
+                    imuStream.removeListener(listener)
+                    imuStream.stop()
+                }
+            }
+        }
+    }
+
+    val lifecycleOwner = LocalView.current.findViewTreeLifecycleOwner()
+    val needsCamera = state.isRunning && activeCondition == InputCondition.CAMERA
+    if (needsCamera && cameraGranted && lifecycleOwner != null) {
+        DisposableEffect(lifecycleOwner, controller) {
+            val camera = HandCamera(
+                context = appContext,
+                owner = lifecycleOwner,
+                onPreview = { preview ->
+                    cameraError = null
+                    controller.onHandFrame(preview.result.frame)
+                },
+                onError = {
+                    cameraError = "Ошибка камеры или MediaPipe"
+                },
+            )
+            camera.start()
+            onDispose { camera.close() }
+        }
+    }
+
+    val cameraWarning = when {
+        !needsCamera -> null
+        !cameraGranted -> "Для блока «Камера» нужен доступ к фронтальной камере"
+        cameraError != null -> cameraError
+        else -> null
     }
 
     ExperimentScreen(
@@ -69,7 +167,15 @@ fun ExperimentRoute(modifier: Modifier = Modifier) {
         onCancel = { controller.onGestureButton(Gesture.CANCEL) },
         onCompleteRound = controller::finishCurrentRound,
         onProceedAfterQuestionnaire = controller::proceedAfterQuestionnaire,
+        onExportZip = { controller.onExportZip(activityContext) },
         onResetSession = controller::resetSession,
+        onBack = onBack,
+        cameraWarning = cameraWarning,
+        onRequestCamera = if (needsCamera && !cameraGranted) {
+            { requestCamera.launch(Manifest.permission.CAMERA) }
+        } else {
+            null
+        },
         modifier = modifier,
     )
 }
@@ -86,8 +192,12 @@ fun ExperimentScreen(
     onCancel: () -> Unit,
     onCompleteRound: () -> Unit,
     onProceedAfterQuestionnaire: () -> Unit,
+    onExportZip: () -> Unit = {},
     onResetSession: () -> Unit,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
+    cameraWarning: String? = null,
+    onRequestCamera: (() -> Unit)? = null,
 ) {
     when (state.stage) {
         ExperimentStage.RUNNING_TRAINING,
@@ -114,6 +224,9 @@ fun ExperimentScreen(
                         onBanish = onBanish,
                         onCancel = onCancel,
                         onNewRound = onCompleteRound,
+                        onBack = onBack,
+                        cameraWarning = cameraWarning,
+                        onRequestCamera = onRequestCamera,
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedButton(
@@ -134,18 +247,22 @@ fun ExperimentScreen(
             onParticipantChange = onParticipantChange,
             onStartTraining = onStartTraining,
             onStartMeasuredRound = onStartMeasuredRound,
+            onBack = onBack,
             modifier = modifier,
         )
 
         ExperimentStage.BLOCK_QUESTIONNAIRE -> ExperimentQuestionnaireView(
             state = state,
             onProceed = onProceedAfterQuestionnaire,
+            onBack = onBack,
             modifier = modifier,
         )
 
         ExperimentStage.RESULTS -> ExperimentResultsView(
             state = state,
+            onExportZip = onExportZip,
             onResetSession = onResetSession,
+            onBack = onBack,
             modifier = modifier,
         )
     }
@@ -157,6 +274,7 @@ private fun ExperimentSetupView(
     onParticipantChange: (String) -> Unit,
     onStartTraining: () -> Unit,
     onStartMeasuredRound: () -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -170,6 +288,9 @@ private fun ExperimentSetupView(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (onBack != null) {
+            ScreenHeader(title = "Эксперимент", onBack = onBack)
+        }
         Text(
             text = "Режим экспериментатора",
             style = MaterialTheme.typography.titleMedium,
@@ -303,6 +424,7 @@ private fun ExperimentSetupView(
 private fun ExperimentQuestionnaireView(
     state: ExperimentUiState,
     onProceed: () -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -316,6 +438,9 @@ private fun ExperimentQuestionnaireView(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (onBack != null) {
+            ScreenHeader(title = "Эксперимент", onBack = onBack)
+        }
         Text(
             text = "Анкета / Следующий блок",
             style = MaterialTheme.typography.headlineMedium,
@@ -372,7 +497,9 @@ private fun ExperimentQuestionnaireView(
 @Composable
 private fun ExperimentResultsView(
     state: ExperimentUiState,
+    onExportZip: () -> Unit,
     onResetSession: () -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -386,6 +513,9 @@ private fun ExperimentResultsView(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (onBack != null) {
+            ScreenHeader(title = "Итоги эксперимента", onBack = onBack)
+        }
         Text(
             text = "Сессия завершена",
             style = MaterialTheme.typography.headlineMedium,
@@ -442,7 +572,32 @@ private fun ExperimentResultsView(
             }
         }
 
+        if (state.exportStatus != null) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = colors.surfaceContainerHigh,
+            ) {
+                Text(
+                    text = state.exportStatus,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+        }
+
         Button(
+            onClick = onExportZip,
+            enabled = state.canExport,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 54.dp),
+        ) {
+            Text("Экспортировать")
+        }
+
+        FilledTonalButton(
             onClick = onResetSession,
             modifier = Modifier
                 .fillMaxWidth()

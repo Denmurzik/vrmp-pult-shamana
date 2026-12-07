@@ -8,6 +8,9 @@ import ru.nsu.vrmp.shaman.core.recording.SessionKind
 import ru.nsu.vrmp.shaman.core.recording.SessionMeta
 import ru.nsu.vrmp.shaman.core.recording.SessionRecorder
 import java.io.File
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * Thin Android storage adapter over `:core` [SessionRecorder] and [SessionArchive].
@@ -20,6 +23,8 @@ class AndroidSessionStorage(private val context: Context) {
 
     val rootDir: File = File(context.filesDir, "sessions")
     val exportDir: File = File(context.cacheDir, "exports")
+
+    internal fun contextForMeta(): Context = context.applicationContext
 
     fun openRecorder(
         meta: SessionMeta,
@@ -46,6 +51,36 @@ class AndroidSessionStorage(private val context: Context) {
         exportDir.mkdirs()
         val zipFile = File(exportDir, "${sessionDir.name}.zip")
         return SessionArchive.zipSession(rootDir = rootDir, sessionDir = sessionDir, outputZip = zipFile)
+    }
+
+    /** Packs multiple recorded session directories into one ZIP archive preserving `data/<kind>/<sessionId>/...`. */
+    fun exportSessionsZip(sessionDirs: List<File>, archiveName: String): File {
+        require(sessionDirs.isNotEmpty()) { "No session directories to export" }
+        if (sessionDirs.size == 1) return exportZip(sessionDirs.single())
+        exportDir.mkdirs()
+        val normalizedRoot = rootDir.toPath().toAbsolutePath().normalize()
+        val zipFile = File(exportDir, "$archiveName.zip")
+        ZipOutputStream(Files.newOutputStream(zipFile.toPath())).use { zos ->
+            val seen = mutableSetOf<String>()
+            for (dir in sessionDirs) {
+                val normalizedDir = dir.toPath().toAbsolutePath().normalize()
+                if (!Files.isDirectory(normalizedDir) || !normalizedDir.startsWith(normalizedRoot)) continue
+                val files = Files.walk(normalizedDir).use { stream ->
+                    stream.filter { Files.isRegularFile(it) }.sorted().toList()
+                }
+                for (file in files) {
+                    val relativePath = normalizedRoot.relativize(file)
+                        .toString()
+                        .replace(File.separatorChar, '/')
+                    if (seen.add(relativePath)) {
+                        zos.putNextEntry(ZipEntry(relativePath))
+                        Files.copy(file, zos)
+                        zos.closeEntry()
+                    }
+                }
+            }
+        }
+        return zipFile
     }
 
     fun adbPullCommand(packageName: String = context.packageName): String =

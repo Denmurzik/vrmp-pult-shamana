@@ -25,6 +25,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import ru.nsu.vrmp.shaman.core.experiment.BlockPhase
+import ru.nsu.vrmp.shaman.core.experiment.ExperimentProtocol
 import ru.nsu.vrmp.shaman.core.recognition.Gesture
 import ru.nsu.vrmp.shaman.experiment.ExperimentController
 import ru.nsu.vrmp.shaman.experiment.ExperimentStage
@@ -46,9 +48,9 @@ fun ExperimentRoute(modifier: Modifier = Modifier) {
     }
     val state = controller.uiState
 
-    LaunchedEffect(state.stage, state.activeGameUi?.game?.finished) {
+    LaunchedEffect(state.stage, state.activeGameUi?.seed, state.activeGameUi?.game?.finished) {
         while (
-            controller.uiState.stage == ExperimentStage.RUNNING_BLOCK &&
+            controller.uiState.isRunning &&
             controller.uiState.activeGameUi?.game?.finished == false
         ) {
             delay(50L)
@@ -59,12 +61,14 @@ fun ExperimentRoute(modifier: Modifier = Modifier) {
     ExperimentScreen(
         state = state,
         onParticipantChange = controller::onParticipantIdChanged,
-        onStartBlock = controller::startCurrentBlock,
+        onStartTraining = controller::startTrainingRound,
+        onStartMeasuredRound = controller::startNextMeasuredRound,
         onSwipeScan = controller::onSwipeScan,
         onCatch = { controller.onGestureButton(Gesture.CATCH) },
         onBanish = { controller.onGestureButton(Gesture.BANISH) },
         onCancel = { controller.onGestureButton(Gesture.CANCEL) },
-        onCompleteBlock = controller::finishCurrentBlock,
+        onCompleteRound = controller::finishCurrentRound,
+        onProceedAfterQuestionnaire = controller::proceedAfterQuestionnaire,
         onResetSession = controller::resetSession,
         modifier = modifier,
     )
@@ -74,19 +78,34 @@ fun ExperimentRoute(modifier: Modifier = Modifier) {
 fun ExperimentScreen(
     state: ExperimentUiState,
     onParticipantChange: (String) -> Unit,
-    onStartBlock: () -> Unit,
+    onStartTraining: () -> Unit,
+    onStartMeasuredRound: () -> Unit,
     onSwipeScan: (Double) -> Unit,
     onCatch: () -> Unit,
     onBanish: () -> Unit,
     onCancel: () -> Unit,
-    onCompleteBlock: () -> Unit,
+    onCompleteRound: () -> Unit,
+    onProceedAfterQuestionnaire: () -> Unit,
     onResetSession: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     when (state.stage) {
-        ExperimentStage.RUNNING_BLOCK -> {
+        ExperimentStage.RUNNING_TRAINING,
+        ExperimentStage.RUNNING_ROUND,
+        -> {
             val activeGame = state.activeGameUi
             if (activeGame != null) {
+                val isTraining = state.stage == ExperimentStage.RUNNING_TRAINING
+                val roundNumber = state.currentRoundIndex + 1
+                val actionLabel = when {
+                    isTraining && activeGame.game.finished -> "Завершить тренировку → Раунд 1/3"
+                    isTraining -> "Завершить тренировку"
+                    roundNumber >= ExperimentProtocol.ROUNDS_PER_BLOCK && activeGame.game.finished ->
+                        "Анкета / Следующий блок"
+                    activeGame.game.finished ->
+                        "Перейти к раунду ${roundNumber + 1}/${ExperimentProtocol.ROUNDS_PER_BLOCK}"
+                    else -> "Завершить раунд $roundNumber/${ExperimentProtocol.ROUNDS_PER_BLOCK}"
+                }
                 Column(modifier = modifier.fillMaxSize()) {
                     GameScreen(
                         state = activeGame,
@@ -94,19 +113,17 @@ fun ExperimentScreen(
                         onCatch = onCatch,
                         onBanish = onBanish,
                         onCancel = onCancel,
-                        onNewRound = onCompleteBlock,
+                        onNewRound = onCompleteRound,
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedButton(
-                        onClick = onCompleteBlock,
+                        onClick = onCompleteRound,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                             .heightIn(min = 48.dp),
                     ) {
-                        Text(
-                            if (activeGame.game.finished) "Перейти к следующему блоку" else "Завершить блок",
-                        )
+                        Text(actionLabel)
                     }
                 }
             }
@@ -115,7 +132,14 @@ fun ExperimentScreen(
         ExperimentStage.SETUP -> ExperimentSetupView(
             state = state,
             onParticipantChange = onParticipantChange,
-            onStartBlock = onStartBlock,
+            onStartTraining = onStartTraining,
+            onStartMeasuredRound = onStartMeasuredRound,
+            modifier = modifier,
+        )
+
+        ExperimentStage.BLOCK_QUESTIONNAIRE -> ExperimentQuestionnaireView(
+            state = state,
+            onProceed = onProceedAfterQuestionnaire,
             modifier = modifier,
         )
 
@@ -131,12 +155,13 @@ fun ExperimentScreen(
 private fun ExperimentSetupView(
     state: ExperimentUiState,
     onParticipantChange: (String) -> Unit,
-    onStartBlock: () -> Unit,
+    onStartTraining: () -> Unit,
+    onStartMeasuredRound: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val block = state.currentBlock
-    val locksParticipant = state.results.isNotEmpty()
+    val locksParticipant = state.locksParticipant
 
     Column(
         modifier = modifier
@@ -156,7 +181,7 @@ private fun ExperimentSetupView(
             color = colors.onSurface,
         )
         Text(
-            text = "Порядок по латинскому квадрату, сид по позиции, доп. события отключены.",
+            text = "Порядок по латинскому квадрату · 1 мин тренировка (сид ${ExperimentProtocol.TRAINING_SEED}) + 3×60 с задание.",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
         )
@@ -183,8 +208,8 @@ private fun ExperimentSetupView(
                     modifier = Modifier.weight(1f),
                 )
                 InfoMetricCard(
-                    value = block.seed.toString(),
-                    label = "Сид",
+                    value = block.roundSeeds.joinToString("·"),
+                    label = "Сиды раундов",
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -208,6 +233,12 @@ private fun ExperimentSetupView(
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                     )
+                    Text(
+                        text = "Следующий шаг: ${state.phaseLabel}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.primary,
+                    )
                 }
             }
         }
@@ -222,7 +253,7 @@ private fun ExperimentSetupView(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = "Готово к записи блока",
+                    text = state.phaseLabel,
                     style = MaterialTheme.typography.titleSmall,
                     color = colors.onTertiaryContainer,
                 )
@@ -234,14 +265,106 @@ private fun ExperimentSetupView(
             }
         }
 
+        if (state.currentPhase == BlockPhase.TRAINING) {
+            Button(
+                onClick = onStartTraining,
+                enabled = state.inputError == null && block != null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 54.dp),
+            ) {
+                Text("Начать: ${state.phaseLabel}")
+            }
+            OutlinedButton(
+                onClick = onStartMeasuredRound,
+                enabled = state.inputError == null && block != null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                val firstSeed = block?.roundSeeds?.firstOrNull() ?: 0L
+                Text("Пропустить тренировку → Раунд 1/3 (сид $firstSeed)")
+            }
+        } else {
+            Button(
+                onClick = onStartMeasuredRound,
+                enabled = state.inputError == null && block != null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 54.dp),
+            ) {
+                Text("Начать: ${state.phaseLabel}")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExperimentQuestionnaireView(
+    state: ExperimentUiState,
+    onProceed: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val completed = state.lastCompletedBlockResult
+    val hasNextBlock = state.currentBlock != null
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = "Анкета / Следующий блок",
+            style = MaterialTheme.typography.headlineMedium,
+            color = colors.onSurface,
+        )
+        Text(
+            text = "Выдайте участнику анкету NASA-TLX до обсуждения результатов и перехода к следующему условию.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+        )
+
+        if (completed != null) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = colors.surfaceContainer,
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Блок ${completed.block.position} · ${ExperimentController.conditionLabel(completed.block.condition)}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = "Суммарно за 3 раунда: счёт ${completed.score} · ошибки ${completed.errors} · пропуски ${completed.misses} · отмены ${completed.cancelled}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                    completed.rounds.forEach { round ->
+                        Text(
+                            text = "Раунд ${round.roundIndex + 1}/3 (сид ${round.seed}): счёт ${round.score}, ошибки ${round.errors}, пропуски ${round.misses}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
         Button(
-            onClick = onStartBlock,
-            enabled = state.inputError == null && block != null,
+            onClick = onProceed,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 54.dp),
         ) {
-            Text("Начать блок")
+            Text(if (hasNextBlock) "Следующий блок" else "Перейти к итогам сессии")
         }
     }
 }
@@ -369,12 +492,14 @@ private fun ExperimentScreenPreview() {
             ExperimentScreen(
                 state = controller.uiState,
                 onParticipantChange = {},
-                onStartBlock = {},
+                onStartTraining = {},
+                onStartMeasuredRound = {},
                 onSwipeScan = {},
                 onCatch = {},
                 onBanish = {},
                 onCancel = {},
-                onCompleteBlock = {},
+                onCompleteRound = {},
+                onProceedAfterQuestionnaire = {},
                 onResetSession = {},
             )
         }

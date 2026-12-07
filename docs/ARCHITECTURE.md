@@ -94,8 +94,9 @@ interface GestureRecognizer {
 - Тренажёр жестов (`core/.../training/GestureTrainer.kt`, `app/.../training/TrainingController.kt`,
   `app/.../ui/training/TrainingScreen.kt`): 3 успешных повтора на каждый жест с подсказками и подсчётом попыток.
 - Режим эксперимента (`core/.../experiment/ExperimentProtocol.kt`, `app/.../experiment/ExperimentController.kt`,
-  `app/.../ui/experiment/ExperimentScreen.kt`): сбалансированный латинский квадрат Уильямса 4×4, сиды по позиции,
-  отключение доп. событий и единый `ExperimentLogSink` (подключается к `SessionRecorder.asExperimentLogSink()`).
+  `app/.../ui/experiment/ExperimentScreen.kt`): сбалансированный латинский квадрат Уильямса 4×4,
+  1 мин тренировка (сид `1001`, флаг `is_training` в логе) + 3×60 с измеряемых раундов по сидам позиции (`1101..1403`),
+  агрегация `BlockResult` после 3-го раунда, отключение доп. событий и единый `ExperimentLogSink` (подключается к `SessionRecorder.asExperimentLogSink()`).
 - Запись и экспорт сессий (`core/.../recording/SessionRecorder.kt`, `SessionModels.kt`, `SessionJson.kt`,
   `SessionArchive.kt`, `app/.../recording/AndroidSessionStorage.kt`, `SessionShareHelper.kt`):
   буферизованная запись `meta.json`, `imu.csv`, `hand.csv`, `labels.csv` и `events.jsonl` в `:core` без Android-зависимостей,

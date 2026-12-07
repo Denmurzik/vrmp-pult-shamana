@@ -252,21 +252,37 @@ class SessionRecorderTest {
             )
 
             val experimentSession = ExperimentSession("P01", recorder.asExperimentLogSink())
-            experimentSession.startCurrentBlock(tNanos = 1000L)
+            experimentSession.startTrainingRound(tNanos = 1000L)
             experimentSession.recordGameEvents(
-                listOf(GameEvent.RoundStarted(tNanos = 1000L, seed = 1101L, experimentMode = true)),
+                listOf(GameEvent.RoundStarted(tNanos = 1000L, seed = ExperimentProtocol.TRAINING_SEED, experimentMode = true)),
             )
-            experimentSession.completeCurrentBlock(
-                score = 7,
-                errors = 1,
+            experimentSession.completeTrainingRound(
+                score = 2,
+                errors = 0,
                 misses = 0,
-                cancelled = 1,
-                tNanos = ExperimentProtocol.TASK_ROUND_DURATION_NANOS,
+                cancelled = 0,
+                tNanos = 61_000L,
             )
+            repeat(ExperimentProtocol.ROUNDS_PER_BLOCK) { idx ->
+                val tStart = 100_000L + idx * 100_000L
+                experimentSession.startNextMeasuredRound(tNanos = tStart)
+                if (idx == 0) {
+                    experimentSession.recordGameEvents(
+                        listOf(GameEvent.RoundStarted(tNanos = tStart, seed = 1101L, experimentMode = true)),
+                    )
+                }
+                experimentSession.completeMeasuredRound(
+                    score = 2 + idx,
+                    errors = if (idx == 0) 1 else 0,
+                    misses = 0,
+                    cancelled = if (idx == 0) 1 else 0,
+                    tNanos = tStart + ExperimentProtocol.TASK_ROUND_DURATION_NANOS,
+                )
+            }
         }
 
         val lines = Files.readAllLines(tempDir.resolve("data/experiment/exp_P01_01/events.jsonl"))
-        assertEquals(9, lines.size)
+        assertEquals(18, lines.size)
         lines.forEach { line ->
             assertTrue(line.startsWith("{") && line.endsWith("}"), "Not a JSON object: $line")
             assertTrue(line.contains("\"t_ns\":"), "Missing t_ns: $line")
@@ -282,8 +298,12 @@ class SessionRecorderTest {
         assertTrue(lines[4].contains("\"source\":\"game\"") && lines[4].contains("\"type\":\"spirit_spawned\""))
         assertTrue(lines[5].contains("\"type\":\"command_rejected\"") && lines[5].contains("\"WRONG_GESTURE\""))
         assertTrue(lines[6].contains("\"source\":\"experiment\"") && lines[6].contains("\"type\":\"block_started\""))
-        assertTrue(lines[7].contains("\"source\":\"experiment\"") && lines[7].contains("\"type\":\"game_event\""))
-        assertTrue(lines[8].contains("\"source\":\"experiment\"") && lines[8].contains("\"type\":\"block_ended\""))
+        assertTrue(lines[7].contains("\"type\":\"round_started\"") && lines[7].contains("\"is_training\":true"))
+        assertTrue(lines[8].contains("\"type\":\"game_event\"") && lines[8].contains("\"is_training\":true"))
+        assertTrue(lines[9].contains("\"type\":\"round_ended\"") && lines[9].contains("\"is_training\":true"))
+        assertTrue(lines[10].contains("\"type\":\"round_started\"") && lines[10].contains("\"is_training\":false") && lines[10].contains("\"round_index\":0"))
+        assertTrue(lines[11].contains("\"type\":\"game_event\"") && lines[11].contains("\"is_training\":false") && lines[11].contains("\"round_index\":0"))
+        assertTrue(lines[17].contains("\"source\":\"experiment\"") && lines[17].contains("\"type\":\"block_ended\"") && lines[17].contains("\"rounds_completed\":3"))
     }
 
     @Test

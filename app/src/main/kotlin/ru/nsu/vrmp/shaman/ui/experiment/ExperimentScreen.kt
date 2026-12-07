@@ -2,6 +2,7 @@ package ru.nsu.vrmp.shaman.ui.experiment
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +22,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -203,6 +207,72 @@ fun ExperimentScreen(
     cameraWarning: String? = null,
     onRequestCamera: (() -> Unit)? = null,
 ) {
+    var showExitDialog by remember { mutableStateOf(false) }
+    var showEarlyFinishDialog by remember { mutableStateOf(false) }
+    val hasActiveSession = state.stage != ExperimentStage.SETUP ||
+        state.results.isNotEmpty() ||
+        state.loggedEventCount > 0
+
+    val guardedBack: (() -> Unit)? = onBack?.let { exit ->
+        {
+            if (hasActiveSession && state.stage != ExperimentStage.RESULTS) {
+                showExitDialog = true
+            } else {
+                exit()
+            }
+        }
+    }
+
+    if (onBack != null && hasActiveSession && state.stage != ExperimentStage.RESULTS) {
+        BackHandler { showExitDialog = true }
+    }
+
+    if (showExitDialog && onBack != null) {
+        AlertDialog(
+            onDismissRequest = { showExitDialog = false },
+            title = { Text("Прервать сессию?") },
+            text = { Text("Текущий прогресс эксперимента будет остановлен. Записанные события сохранятся в файлах сессии.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showExitDialog = false
+                        onBack()
+                    },
+                ) {
+                    Text("Прервать")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExitDialog = false }) {
+                    Text("Продолжить")
+                }
+            },
+        )
+    }
+
+    if (showEarlyFinishDialog) {
+        AlertDialog(
+            onDismissRequest = { showEarlyFinishDialog = false },
+            title = { Text("Завершить раунд досрочно?") },
+            text = { Text("Таймер ещё идёт. Досрочное завершение зафиксирует текущий результат раунда в логе.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showEarlyFinishDialog = false
+                        onCompleteRound()
+                    },
+                ) {
+                    Text("Завершить")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEarlyFinishDialog = false }) {
+                    Text("Отмена")
+                }
+            },
+        )
+    }
+
     when (state.stage) {
         ExperimentStage.RUNNING_TRAINING,
         ExperimentStage.RUNNING_ROUND,
@@ -228,19 +298,32 @@ fun ExperimentScreen(
                         onBanish = onBanish,
                         onCancel = onCancel,
                         onNewRound = onCompleteRound,
-                        onBack = onBack,
+                        onBack = guardedBack,
+                        showRestartAction = false,
                         cameraWarning = cameraWarning,
                         onRequestCamera = onRequestCamera,
                         modifier = Modifier.weight(1f),
                     )
-                    OutlinedButton(
-                        onClick = onCompleteRound,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                            .heightIn(min = 48.dp),
-                    ) {
-                        Text(actionLabel)
+                    if (activeGame.game.finished) {
+                        Button(
+                            onClick = onCompleteRound,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .heightIn(min = 52.dp),
+                        ) {
+                            Text(actionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { showEarlyFinishDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text(actionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
@@ -251,14 +334,14 @@ fun ExperimentScreen(
             onParticipantChange = onParticipantChange,
             onStartTraining = onStartTraining,
             onStartMeasuredRound = onStartMeasuredRound,
-            onBack = onBack,
+            onBack = guardedBack,
             modifier = modifier,
         )
 
         ExperimentStage.BLOCK_QUESTIONNAIRE -> ExperimentQuestionnaireView(
             state = state,
             onProceed = onProceedAfterQuestionnaire,
-            onBack = onBack,
+            onBack = guardedBack,
             modifier = modifier,
         )
 
@@ -266,7 +349,7 @@ fun ExperimentScreen(
             state = state,
             onExportZip = onExportZip,
             onResetSession = onResetSession,
-            onBack = onBack,
+            onBack = guardedBack,
             modifier = modifier,
         )
     }
@@ -369,24 +452,17 @@ private fun ExperimentSetupView(
             }
         }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            color = colors.tertiaryContainer,
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+        if (state.loggedEventCount > 0) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = colors.surfaceContainerHigh,
             ) {
-                Text(
-                    text = state.phaseLabel,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.onTertiaryContainer,
-                )
                 Text(
                     text = "Записано событий в лог: ${state.loggedEventCount}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.onTertiaryContainer.copy(alpha = 0.88f),
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 )
             }
         }
@@ -399,7 +475,7 @@ private fun ExperimentSetupView(
                     .fillMaxWidth()
                     .heightIn(min = 54.dp),
             ) {
-                Text("Начать: ${state.phaseLabel}")
+                Text("Начать тренировку (1 мин)", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             OutlinedButton(
                 onClick = onStartMeasuredRound,
@@ -409,7 +485,11 @@ private fun ExperimentSetupView(
                     .heightIn(min = 48.dp),
             ) {
                 val firstSeed = block?.roundSeeds?.firstOrNull() ?: 0L
-                Text("Пропустить тренировку → Раунд 1/3 (сид $firstSeed)")
+                Text(
+                    text = "Пропустить → Раунд 1/3 (сид $firstSeed)",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         } else {
             Button(
@@ -419,7 +499,7 @@ private fun ExperimentSetupView(
                     .fillMaxWidth()
                     .heightIn(min = 54.dp),
             ) {
-                Text("Начать: ${state.phaseLabel}")
+                Text("Начать: ${state.phaseLabel}", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

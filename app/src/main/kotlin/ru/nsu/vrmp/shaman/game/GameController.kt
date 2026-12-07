@@ -148,9 +148,9 @@ class GameController(
     }
 
     fun onSwipeScan(deltaYawRad: Double) {
+        if (inputMode != InputCondition.TOUCH) return
         val now = clockNanos()
-        val rec = if (inputMode == InputCondition.TOUCH) activeRecognizer else touchFallbackRecognizer
-        rec.onFrame(TouchFrame(now, TouchAction.Scan(deltaYawRad)))
+        activeRecognizer.onFrame(TouchFrame(now, TouchAction.Scan(deltaYawRad)))
         scannerYawRad = GameEngine.normalizeAngleRad(scannerYawRad + deltaYawRad)
         debugTelemetry = debugTelemetry.copy(yawDeg = Math.toDegrees(scannerYawRad))
         val gameResult = engine.update(now, scannerYawRad)

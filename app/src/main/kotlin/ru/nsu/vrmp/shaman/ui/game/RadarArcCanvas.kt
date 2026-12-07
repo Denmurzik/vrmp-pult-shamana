@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ru.nsu.vrmp.shaman.core.game.GameState
@@ -45,6 +47,7 @@ fun RadarArcCard(
     onSwipeScan: (deltaYawRad: Double) -> Unit,
     modifier: Modifier = Modifier,
     hint: String = "Свайп влево или вправо вращает сканер",
+    swipeEnabled: Boolean = true,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     var widthPx by remember { mutableFloatStateOf(1f) }
@@ -77,21 +80,32 @@ fun RadarArcCard(
                 )
             }
 
+            val dragModifier = if (swipeEnabled) {
+                Modifier.pointerInput(Unit) {
+                    detectHorizontalDragGestures { _, dragAmount ->
+                        val w = widthPx.coerceAtLeast(1f)
+                        val deltaRad = (dragAmount / w) * PI * 1.4
+                        onSwipeScan(deltaRad)
+                    }
+                }
+            } else {
+                Modifier
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.84f)
                     .aspectRatio(1f)
                     .padding(vertical = 8.dp)
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures { _, dragAmount ->
-                            val w = widthPx.coerceAtLeast(1f)
-                            val deltaRad = (dragAmount / w) * PI * 1.4
-                            onSwipeScan(deltaRad)
-                        }
-                    },
+                    .then(dragModifier),
                 contentAlignment = Alignment.Center,
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .semantics {
+                            contentDescription = "Радар сканера, курс $headingDeg градусов, духов в конусе: ${gameState.visibleSpirits.size}"
+                        },
+                ) {
                     widthPx = size.width
                     drawRadar(
                         gameState = gameState,

@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -37,6 +37,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -144,7 +146,7 @@ fun SensorsScreen(
                     OutlinedButton(
                         onClick = onClear,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.heightIn(min = 44.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text("Сброс")
                     }
@@ -240,8 +242,8 @@ fun SensorsScreen(
                     )
                     FilledTonalButton(
                         onClick = onCalibrateZero,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        modifier = Modifier.heightIn(min = 40.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text("Ноль")
                     }
@@ -325,21 +327,28 @@ private fun SamplingControlRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        val colors = MaterialTheme.colorScheme
         ImuSamplingRate.entries.forEach { preset ->
             val selected = selectedRate == preset
             val label = if (preset == ImuSamplingRate.GAME) "GAME" else "FASTEST"
             if (selected) {
-                Button(
+                FilledTonalButton(
                     onClick = { onSelectRate(preset) },
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = colors.secondaryContainer,
+                        contentColor = colors.onSecondaryContainer,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp),
                 ) {
-                    Text(label, maxLines = 1)
+                    Text("✓ $label", maxLines = 1)
                 }
             } else {
                 OutlinedButton(
                     onClick = { onSelectRate(preset) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp),
@@ -520,7 +529,11 @@ private fun SignalChartCard(
                     .background(colors.surfaceContainerHigh.copy(alpha = 0.6f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .semantics { contentDescription = "График $title ($unit)" },
+                ) {
                     drawGrid(gridColor = gridColor, zeroColor = zeroColor)
                     if (frames.isNotEmpty()) {
                         drawWaveforms(

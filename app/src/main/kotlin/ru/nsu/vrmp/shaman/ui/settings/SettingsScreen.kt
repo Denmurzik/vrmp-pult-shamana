@@ -9,8 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +26,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import ru.nsu.vrmp.shaman.core.experiment.InputCondition
@@ -36,7 +39,9 @@ import ru.nsu.vrmp.shaman.ui.theme.ShamanTheme
 import java.util.Locale
 
 /**
- * Recognizer & input profile settings screen matching `docs/stage2-3/screens/settings.png`.
+ * Recognizer settings screen following Material 3 Expressive guidelines:
+ * instant auto-save (no lost edits on Back/Sensors), 2x2 non-clipping selector grid,
+ * mode-relevant parameters, and full-row accessible toggleable switch.
  */
 @Composable
 fun SettingsScreen(
@@ -47,20 +52,21 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    var draft by remember(initialSettings) { mutableStateOf(initialSettings) }
-    var savedBannerVisible by remember { mutableStateOf(false) }
+    var current by remember(initialSettings) { mutableStateOf(initialSettings) }
+
+    fun updateSettings(next: AppSettings) {
+        current = next
+        onSave(next)
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        ScreenHeader(
-            title = "Настройки распознавателя",
-            onBack = onBack,
-        )
+        ScreenHeader(title = "Настройки", onBack = onBack)
 
         Text(
             text = "Способ управления",
@@ -68,96 +74,114 @@ fun SettingsScreen(
             color = colors.primary,
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            InputCondition.entries.forEach { mode ->
-                val selected = draft.inputMode == mode
-                val onSelect = {
-                    draft = draft.copy(inputMode = mode)
-                    savedBannerVisible = false
-                }
-                val padding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
-                if (selected) {
-                    Button(
-                        onClick = onSelect,
-                        contentPadding = padding,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
-                    ) {
-                        Text(
-                            text = inputModeLabel(mode),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                        )
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = onSelect,
-                        contentPadding = padding,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
-                    ) {
-                        Text(
-                            text = inputModeLabel(mode),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            InputCondition.entries.chunked(2).forEach { rowModes ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rowModes.forEach { mode ->
+                        val selected = current.inputMode == mode
+                        val padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                        if (selected) {
+                            FilledTonalButton(
+                                onClick = { updateSettings(current.copy(inputMode = mode)) },
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = colors.secondaryContainer,
+                                    contentColor = colors.onSecondaryContainer,
+                                ),
+                                contentPadding = padding,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    text = "✓ ${inputModeLabel(mode)}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { updateSettings(current.copy(inputMode = mode)) },
+                                contentPadding = padding,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    text = inputModeLabel(mode),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
         Text(
-            text = "Параметры порогов и DTW",
+            text = "Параметры распознавателя",
             style = MaterialTheme.typography.titleSmall,
             color = colors.primary,
         )
 
-        SliderCard(
-            title = "Порог рывка вверх",
-            valueLabel = String.format(Locale.US, "%.1f м/с²", draft.flickStartThreshold),
-            value = draft.flickStartThreshold.toFloat(),
-            valueRange = AppSettings.MIN_FLICK_THRESHOLD.toFloat()..AppSettings.MAX_FLICK_THRESHOLD.toFloat(),
-            onValueChange = {
-                draft = draft.copy(flickStartThreshold = it.toDouble())
-                savedBannerVisible = false
-            },
-        )
+        when (current.inputMode) {
+            InputCondition.THRESHOLD -> {
+                SliderCard(
+                    title = "Порог рывка вверх",
+                    valueLabel = String.format(Locale.US, "%.1f м/с²", current.flickStartThreshold),
+                    value = current.flickStartThreshold.toFloat(),
+                    valueRange = AppSettings.MIN_FLICK_THRESHOLD.toFloat()..AppSettings.MAX_FLICK_THRESHOLD.toFloat(),
+                    onValueChange = { updateSettings(current.copy(flickStartThreshold = it.toDouble())) },
+                )
+                SliderCard(
+                    title = "Угол круга изгнания",
+                    valueLabel = String.format(Locale.US, "%.0f°", current.banishAngleDeg),
+                    value = current.banishAngleDeg.toFloat(),
+                    valueRange = AppSettings.MIN_BANISH_ANGLE_DEG.toFloat()..AppSettings.MAX_BANISH_ANGLE_DEG.toFloat(),
+                    onValueChange = { updateSettings(current.copy(banishAngleDeg = it.toDouble())) },
+                )
+            }
 
-        SliderCard(
-            title = "Угол круга изгнания",
-            valueLabel = String.format(Locale.US, "%.0f°", draft.banishAngleDeg),
-            value = draft.banishAngleDeg.toFloat(),
-            valueRange = AppSettings.MIN_BANISH_ANGLE_DEG.toFloat()..AppSettings.MAX_BANISH_ANGLE_DEG.toFloat(),
-            onValueChange = {
-                draft = draft.copy(banishAngleDeg = it.toDouble())
-                savedBannerVisible = false
-            },
-        )
+            InputCondition.DTW -> {
+                SliderCard(
+                    title = "Порог расстояния DTW",
+                    valueLabel = String.format(Locale.US, "%.2f", current.dtwRejectThreshold),
+                    value = current.dtwRejectThreshold.toFloat(),
+                    valueRange = AppSettings.MIN_DTW_THRESHOLD.toFloat()..AppSettings.MAX_DTW_THRESHOLD.toFloat(),
+                    onValueChange = { updateSettings(current.copy(dtwRejectThreshold = it.toDouble())) },
+                )
+            }
 
-        SliderCard(
-            title = "Порог расстояния DTW",
-            valueLabel = String.format(Locale.US, "%.2f", draft.dtwRejectThreshold),
-            value = draft.dtwRejectThreshold.toFloat(),
-            valueRange = AppSettings.MIN_DTW_THRESHOLD.toFloat()..AppSettings.MAX_DTW_THRESHOLD.toFloat(),
-            onValueChange = {
-                draft = draft.copy(dtwRejectThreshold = it.toDouble())
-                savedBannerVisible = false
-            },
-        )
+            InputCondition.TOUCH -> {
+                ModeInfoCard("В тач-режиме параметры IMU не используются. Свайп вращает радар, кнопки выполняют команды.")
+            }
+
+            InputCondition.CAMERA -> {
+                ModeInfoCard("Фронтальная камера распознаёт кулак, круг указательным пальцем и взмах. Пороги откалиброваны под MediaPipe.")
+            }
+        }
 
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium)
+                .toggleable(
+                    value = current.debugOverlayEnabled,
+                    role = Role.Switch,
+                    onValueChange = { updateSettings(current.copy(debugOverlayEnabled = it)) },
+                ),
             shape = MaterialTheme.shapes.medium,
             color = colors.surfaceContainer,
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 64.dp)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -174,35 +198,23 @@ fun SettingsScreen(
                         color = colors.onSurface,
                     )
                     Text(
-                        text = "Живые графики IMU и события арбитра",
+                        text = "Показывать IMU, кисть и состояние арбитра в игре",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                     )
                 }
                 Switch(
-                    checked = draft.debugOverlayEnabled,
-                    onCheckedChange = {
-                        draft = draft.copy(debugOverlayEnabled = it)
-                        savedBannerVisible = false
-                    },
+                    checked = current.debugOverlayEnabled,
+                    onCheckedChange = null,
                 )
             }
         }
 
-        if (savedBannerVisible) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                color = colors.tertiaryContainer,
-            ) {
-                Text(
-                    text = "Профиль сохранён: ${inputModeLabel(draft.inputMode)}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.onTertiaryContainer,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                )
-            }
-        }
+        Text(
+            text = "Изменения сохраняются автоматически · активен режим «${inputModeLabel(current.inputMode)}»",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
 
         FilledTonalButton(
             onClick = onOpenSensors,
@@ -212,18 +224,23 @@ fun SettingsScreen(
         ) {
             Text("Проверить датчики (IMU)")
         }
+    }
+}
 
-        Button(
-            onClick = {
-                onSave(draft)
-                savedBannerVisible = true
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp),
-        ) {
-            Text("Сохранить профиль")
-        }
+@Composable
+private fun ModeInfoCard(text: String) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = colors.surfaceContainer,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        )
     }
 }
 
@@ -261,6 +278,7 @@ private fun SliderCard(
                     color = colors.primary,
                 )
             }
+            @Suppress("DEPRECATION")
             Slider(
                 value = value.coerceIn(valueRange.start, valueRange.endInclusive),
                 onValueChange = onValueChange,

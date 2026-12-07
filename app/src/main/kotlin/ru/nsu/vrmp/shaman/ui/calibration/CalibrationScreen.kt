@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -38,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -91,6 +93,8 @@ fun CalibrationRoute(
     var cameraActive by remember { mutableStateOf(false) }
     var cameraPreview by remember { mutableStateOf<CameraPreview?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
+    var imuCountdownSec by remember { mutableStateOf<Int?>(null) }
+    var showResetDialog by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         cameraActive = granted && controller.uiState.calibration.step == CalibrationStep.CAMERA_CHECK
         cameraError = if (granted) null else "Для проверки нужен доступ к камере"
@@ -113,15 +117,45 @@ fun CalibrationRoute(
         cameraError = null
     }
 
+    if (showResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetDialog = false },
+            title = { Text("Сбросить калибровку?") },
+            text = { Text("Нулевое направление и все записанные эталоны DTW будут очищены.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetDialog = false
+                        stopCamera()
+                        controller.reset()
+                    },
+                ) {
+                    Text("Сбросить")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetDialog = false }) {
+                    Text("Отмена")
+                }
+            },
+        )
+    }
+
     CalibrationScreen(
         state = controller.uiState,
         hasMotionSensors = sampler.hasMotionSensors,
+        imuCountdownSec = imuCountdownSec,
         onCaptureZero = { controller.captureZeroHeading(sampler.currentRotation()) },
         onRecordTemplate = {
-            if (controller.uiState.isRecordingImu) return@CalibrationScreen
-            controller.startImuRecording()
-            sampler.beginRecording()
+            if (controller.uiState.isRecordingImu || imuCountdownSec != null) return@CalibrationScreen
             scope.launch {
+                for (sec in 3 downTo 1) {
+                    imuCountdownSec = sec
+                    delay(700L)
+                }
+                imuCountdownSec = null
+                controller.startImuRecording()
+                sampler.beginRecording()
                 delay(1_500L)
                 val samples = sampler.finishRecording()
                 controller.finishImuRecording(samples, allowFallback = !sampler.hasMotionSensors)
@@ -140,7 +174,16 @@ fun CalibrationRoute(
         },
         onConfirmCamera = { stopCamera(); controller.confirmCameraReady() },
         onSkipCamera = { stopCamera(); controller.skipCameraCheck() },
-        onReset = { stopCamera(); controller.reset() },
+        onReset = {
+            val cal = controller.uiState.calibration
+            val hasProgress = cal.zeroHeadingCaptured || cal.templateCounts.values.any { it > 0 }
+            if (hasProgress) {
+                showResetDialog = true
+            } else {
+                stopCamera()
+                controller.reset()
+            }
+        },
         cameraPanel = {
             cameraPreview?.let { CameraDiagnostics(it) }
             if (cameraActive && cameraPreview == null) Text("Подготовка фронтальной камеры…")
@@ -165,6 +208,7 @@ fun CalibrationScreen(
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
+    imuCountdownSec: Int? = null,
     cameraPanel: @Composable () -> Unit = {},
     cameraButtonLabel: String = "Проверить камеру",
     cameraCheckEnabled: Boolean = true,
@@ -222,6 +266,7 @@ fun CalibrationScreen(
             CalibrationStep.IMU_TEMPLATES -> ImuTemplatesStep(
                 state = state,
                 hasMotionSensors = hasMotionSensors,
+                countdownSec = imuCountdownSec,
                 onRecordTemplate = onRecordTemplate,
             )
 
@@ -313,6 +358,7 @@ private fun ZeroHeadingStep(onCaptureZero: () -> Unit) {
 private fun ImuTemplatesStep(
     state: CalibrationUiState,
     hasMotionSensors: Boolean,
+    countdownSec: Int?,
     onRecordTemplate: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -320,6 +366,11 @@ private fun ImuTemplatesStep(
     val gesture = cal.currentTemplateGesture ?: Gesture.CATCH
     val count = cal.templateCounts[gesture] ?: 0
     val progress = (count.toFloat() / cal.targetTemplatesPerGesture.toFloat()).coerceIn(0f, 1f)
+    val motionDesc = when (gesture) {
+        Gesture.CATCH -> "Сделайте резкий рывок телефоном вверх."
+        Gesture.BANISH -> "Опишите телефоном полный круг перед собой."
+        Gesture.CANCEL -> "Энергично встряхните телефон."
+    }
 
     Text(
         text = "Шаг 2 из 3 · эталоны IMU",
@@ -333,7 +384,7 @@ private fun ImuTemplatesStep(
     )
     Text(
         text = if (hasMotionSensors) {
-            "Нажмите «Записать повтор» и выполните жест за 1.5 с."
+            "$motionDesc Нажмите кнопку — после отсчёта 3-2-1 у вас будет 1.5 с."
         } else {
             "Датчики IMU не найдены на устройстве — будет записан тестовый эталон."
         },
@@ -377,12 +428,17 @@ private fun ImuTemplatesStep(
 
     Button(
         onClick = onRecordTemplate,
-        enabled = !state.isRecordingImu,
+        enabled = !state.isRecordingImu && countdownSec == null,
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 54.dp),
     ) {
-        Text(if (state.isRecordingImu) "Запись 1.5 с…" else "Записать повтор")
+        val label = when {
+            countdownSec != null -> "Приготовьтесь: $countdownSec…"
+            state.isRecordingImu -> "Выполняйте жест (1.5 с)…"
+            else -> "Записать повтор"
+        }
+        Text(label)
     }
 }
 

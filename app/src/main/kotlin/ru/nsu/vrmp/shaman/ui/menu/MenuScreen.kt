@@ -2,7 +2,6 @@ package ru.nsu.vrmp.shaman.ui.menu
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +26,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import ru.nsu.vrmp.shaman.core.experiment.InputCondition
@@ -77,10 +79,14 @@ fun MenuScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp),
+                .padding(vertical = 4.dp),
             contentAlignment = Alignment.Center,
         ) {
-            RadarPreviewIllustration(modifier = Modifier.size(220.dp))
+            RadarPreviewIllustration(
+                modifier = Modifier
+                    .size(176.dp)
+                    .semantics { contentDescription = "Превью радара сканера духов" },
+            )
         }
 
         Button(
@@ -102,10 +108,10 @@ fun MenuScreen(
         }
 
         Surface(
+            onClick = onExperiment,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 68.dp)
-                .clickable(onClick = onExperiment),
+                .heightIn(min = 68.dp),
             shape = MaterialTheme.shapes.large,
             color = colors.surfaceContainerHigh,
             border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.5f)),
@@ -169,9 +175,10 @@ fun MenuScreen(
                 .heightIn(min = 52.dp),
         ) {
             Text(
-                text = "Настройки · Управление: ${inputModeChipLabel(inputMode)}",
+                text = "Настройки · ${inputModeChipLabel(inputMode)}",
                 style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

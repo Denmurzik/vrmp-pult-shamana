@@ -145,6 +145,17 @@ class GameControllerTest {
         assertEquals(true, controller.uiState.debugTelemetry.handPresent)
     }
 
+    @Test
+    fun `swipe scan is ignored in non-touch input modes`() {
+        val controller = GameController(
+            clockNanos = { 0L },
+            inputMode = ru.nsu.vrmp.shaman.core.experiment.InputCondition.CAMERA,
+        )
+        val initialYaw = controller.uiState.game.scannerYawRad
+        controller.onSwipeScan(1.2)
+        assertEquals(initialYaw, controller.uiState.game.scannerYawRad, 1e-9)
+    }
+
     private fun openHandFrame(tNanos: Long): HandFrame {
         val pts = MutableList(HandFrame.LANDMARK_COUNT) { Vec3(0.5, 0.5, 0.0) }
         pts[0] = Vec3(0.5, 0.8, 0.0) // wrist

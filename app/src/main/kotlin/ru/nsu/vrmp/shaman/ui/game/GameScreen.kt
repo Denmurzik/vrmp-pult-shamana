@@ -5,6 +5,9 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -226,6 +229,7 @@ fun GameScreen(
     onNewRound: () -> Unit,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
+    showRestartAction: Boolean = true,
     microphoneEnabled: Boolean = false,
     onEnableMicrophone: (() -> Unit)? = null,
     cameraWarning: String? = null,
@@ -244,20 +248,26 @@ fun GameScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Header
-        val titleText = "Раунд ${state.roundNumber} · ${inputModeChipLabel(state.inputMode)}"
+        val roundLabel = if (state.roundNumber == 0) "Тренировка" else "Раунд ${state.roundNumber}"
+        val titleText = "$roundLabel · ${inputModeChipLabel(state.inputMode)}"
+        val restartButton: (@Composable () -> Unit)? = if (showRestartAction) {
+            {
+                OutlinedButton(
+                    onClick = onNewRound,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Заново")
+                }
+            }
+        } else {
+            null
+        }
         if (onBack != null) {
             ScreenHeader(
                 title = titleText,
                 onBack = onBack,
-                trailing = {
-                    OutlinedButton(
-                        onClick = onNewRound,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.heightIn(min = 44.dp),
-                    ) {
-                        Text("Заново")
-                    }
-                },
+                trailing = restartButton,
             )
         } else {
             Row(
@@ -270,13 +280,7 @@ fun GameScreen(
                     style = MaterialTheme.typography.titleMedium,
                     color = colors.onSurface,
                 )
-                OutlinedButton(
-                    onClick = onNewRound,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text("Заново")
-                }
+                restartButton?.invoke()
             }
         }
 
@@ -300,7 +304,11 @@ fun GameScreen(
                         modifier = Modifier.weight(1f),
                     )
                     if (onRequestCamera != null) {
-                        TextButton(onClick = onRequestCamera) {
+                        FilledTonalButton(
+                            onClick = onRequestCamera,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
                             Text("Разрешить")
                         }
                     }
@@ -336,34 +344,110 @@ fun GameScreen(
         )
 
         if (!game.experimentMode && !game.finished) {
-            Text(
-                text = "Ловушка: ${trapName(game.activeTrap)} (громкость ±) · Мана: ${game.mana}/${game.maxMana}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            if (game.pendingAttack != null) {
-                Text(
-                    text = "Атака! Накройте датчик приближения ладонью",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.error,
-                )
-            } else if (game.isHidden) {
-                Text("Вы спрятались", style = MaterialTheme.typography.bodyMedium)
-            }
-            if (game.fogActive) {
-                Text(
-                    text = if (microphoneEnabled) "Туман. Дуньте в микрофон" else "Туман сузил луч сканера",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            if (onEnableMicrophone != null) {
-                FilledTonalButton(
-                    onClick = onEnableMicrophone,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = colors.surfaceContainerHigh,
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Text("Разрешить микрофон для рассеивания тумана")
+                    Text(
+                        text = "Ловушка: ${trapName(game.activeTrap)} (громк. ±)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
                 }
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = colors.surfaceContainerHigh,
+                ) {
+                    Text(
+                        text = "Мана ${game.mana}/${game.maxMana}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.primary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+
+            if (game.pendingAttack != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = colors.errorContainer,
+                ) {
+                    Text(
+                        text = "Атака злого духа! Накройте датчик приближения ладонью (1.5 с)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            } else if (game.isHidden) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = colors.primaryContainer,
+                ) {
+                    Text(
+                        text = "Вы спрятались от атаки",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            if (game.fogActive) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = colors.tertiaryContainer,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = if (microphoneEnabled) {
+                                "Туман сузил конус — дуньте в микрофон"
+                            } else {
+                                "Туман сузил конус — разрешите микрофон, чтобы рассеять его"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.onTertiaryContainer,
+                        )
+                        if (onEnableMicrophone != null) {
+                            FilledTonalButton(
+                                onClick = onEnableMicrophone,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                            ) {
+                                Text("Разрешить микрофон")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.inputMode == InputCondition.CAMERA && !game.finished) {
+            val handVisible = state.debugTelemetry.handPresent == true
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = if (handVisible) colors.primaryContainer else colors.surfaceContainerHigh,
+            ) {
+                Text(
+                    text = if (handVisible) "Камера: кисть в кадре" else "Камера: покажите ладонь",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (handVisible) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
             }
         }
 
@@ -371,6 +455,7 @@ fun GameScreen(
         RadarArcCard(
             gameState = game,
             onSwipeScan = onSwipeScan,
+            swipeEnabled = state.inputMode == InputCondition.TOUCH,
             hint = if (state.inputMode == InputCondition.TOUCH) {
                 "Свайп влево или вправо вращает сканер"
             } else {
@@ -456,35 +541,24 @@ fun GameScreen(
             ) {
                 Text(undoLabel)
             }
-        } else {
-            // Gesture mode hints (IMU / Camera)
+        } else if (state.arbiter.canCancel) {
+            val secs = (state.arbiter.undoRemainingNanos / 1_000_000_000.0)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
-                color = colors.surfaceContainer,
+                color = colors.primaryContainer,
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = if (state.inputMode == InputCondition.CAMERA) {
-                            "Жесты руки: кулак — Поймать · круг — Изгнать · взмах — Отмена"
-                        } else {
-                            "Жесты телефона: рывок вверх — Поймать · круг — Изгнать · встряска — Отмена"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                    if (state.arbiter.canCancel) {
-                        val secs = (state.arbiter.undoRemainingNanos / 1_000_000_000.0)
-                        Text(
-                            text = String.format(Locale.US, "Окно отмены: %.1f с", secs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.primary,
-                        )
-                    }
-                }
+                Text(
+                    text = String.format(
+                        Locale.US,
+                        "Окно отмены: %.1f с · %s",
+                        secs,
+                        if (state.inputMode == InputCondition.CAMERA) "взмах ладонью" else "встряхните телефон",
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
             }
         }
 
@@ -569,8 +643,12 @@ private fun CommandBanner(state: GameUiState) {
         BannerTone.NEUTRAL -> colors.surfaceContainerHigh to colors.onSurfaceVariant
     }
 
+    val motion = MaterialTheme.motionScheme
     AnimatedContent(
         targetState = Triple(state.bannerTitle, state.bannerSubtitle, state.bannerTone),
+        transitionSpec = {
+            fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+        },
         label = "command_banner",
     ) { (title, subtitle, _) ->
         Surface(

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -380,8 +381,13 @@ private fun GestureSelectorSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 GestureSpeed.entries.forEach { speed ->
+                    val shortSpeed = when (speed) {
+                        GestureSpeed.SLOW -> "Медл."
+                        GestureSpeed.NORMAL -> "Обычн."
+                        GestureSpeed.FAST -> "Быстро"
+                    }
                     SelectableOptionButton(
-                        label = speed.displayNameRu.replaceFirstChar { it.titlecase(Locale.getDefault()) },
+                        label = shortSpeed,
                         selected = selectedSpeed == speed,
                         enabled = enabled,
                         onClick = { onSelectSpeed(speed) },
@@ -544,7 +550,7 @@ private fun CapturePromptCard(
                     val pending = capture.pendingLabel
                     val durationSec = pending?.let { (it.tEndNanos - it.tStartNanos) / 1_000_000_000.0 } ?: 0.0
                     Text(
-                        text = String.format(Locale.US, "Записано %.1f с (%s / %s)", durationSec, pending?.gesture.orEmpty(), pending?.speed.orEmpty()),
+                        text = String.format(Locale.US, "Записано %.1f с · %s", durationSec, capture.promptText),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.onSurfaceVariant,
                     )
@@ -647,16 +653,21 @@ private fun SelectableOptionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = MaterialTheme.colorScheme
     val padding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
     if (selected) {
-        Button(
+        FilledTonalButton(
             onClick = onClick,
             enabled = enabled,
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = colors.secondaryContainer,
+                contentColor = colors.onSecondaryContainer,
+            ),
             contentPadding = padding,
             modifier = modifier.heightIn(min = 48.dp),
         ) {
             Text(
-                text = label,
+                text = "✓ $label",
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

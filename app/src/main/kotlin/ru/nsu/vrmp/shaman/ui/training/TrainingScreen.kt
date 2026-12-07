@@ -5,6 +5,9 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,6 +46,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -196,7 +201,7 @@ fun TrainingScreen(
                     OutlinedButton(
                         onClick = onRestart,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.heightIn(min = 44.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text("Сбросить")
                     }
@@ -243,7 +248,11 @@ fun TrainingScreen(
                         modifier = Modifier.weight(1f),
                     )
                     if (onRequestCamera != null) {
-                        TextButton(onClick = onRequestCamera) {
+                        FilledTonalButton(
+                            onClick = onRequestCamera,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
                             Text("Разрешить")
                         }
                     }
@@ -300,29 +309,48 @@ fun TrainingScreen(
 
             TrainingFeedbackBanner(state)
 
-            Button(
-                onClick = { onPracticeGesture(currentGesture) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 54.dp),
-            ) {
-                Text("Выполнить: ${gestureButtonLabel(currentGesture)}")
-            }
+            if (state.inputMode == InputCondition.TOUCH) {
+                Button(
+                    onClick = { onPracticeGesture(currentGesture) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 54.dp),
+                ) {
+                    Text("Выполнить: ${gestureButtonLabel(currentGesture)}")
+                }
 
-            // Extra gesture buttons let the user test wrong-gesture feedback too.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Gesture.entries.filter { it != currentGesture }.forEach { other ->
-                    FilledTonalButton(
-                        onClick = { onPracticeGesture(other) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
-                    ) {
-                        Text(gestureButtonLabel(other))
+                // Extra gesture buttons let the user test wrong-gesture feedback too.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Gesture.entries.filter { it != currentGesture }.forEach { other ->
+                        FilledTonalButton(
+                            onClick = { onPracticeGesture(other) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text(gestureButtonLabel(other))
+                        }
                     }
+                }
+            } else {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = colors.primaryContainer,
+                ) {
+                    Text(
+                        text = if (state.inputMode == InputCondition.CAMERA) {
+                            "Камера слушает жесты руки — выполните показанный жест перед экраном"
+                        } else {
+                            "Датчики IMU активны — выполните показанный жест телефоном"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
                 }
             }
         }
@@ -332,6 +360,22 @@ fun TrainingScreen(
 @Composable
 private fun GestureIllustrationCard(gesture: Gesture, inputMode: InputCondition) {
     val colors = MaterialTheme.colorScheme
+    val caption = gestureMotionCaption(gesture, inputMode)
+    if (inputMode == InputCondition.TOUCH) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            color = colors.surfaceContainer,
+        ) {
+            Text(
+                text = "Тач-режим: используйте кнопки команд ниже ($caption)",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            )
+        }
+        return
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -342,32 +386,52 @@ private fun GestureIllustrationCard(gesture: Gesture, inputMode: InputCondition)
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Canvas(modifier = Modifier.size(132.dp)) {
+            Canvas(
+                modifier = Modifier
+                    .size(132.dp)
+                    .semantics { contentDescription = caption },
+            ) {
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val ringColor = colors.outline.copy(alpha = 0.4f)
                 drawCircle(color = ringColor, radius = size.minDimension * 0.46f, style = Stroke(2.dp.toPx()))
                 drawCircle(color = ringColor, radius = size.minDimension * 0.30f, style = Stroke(1.5.dp.toPx()))
 
-                // Phone outline
-                val phoneW = size.width * 0.24f
-                val phoneH = size.height * 0.40f
-                drawRoundRect(
-                    color = colors.primary,
-                    topLeft = Offset(center.x - phoneW / 2f, center.y - phoneH / 2f + 10.dp.toPx()),
-                    size = Size(phoneW, phoneH),
-                    cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
-                    style = Stroke(width = 2.5.dp.toPx()),
-                )
-
-                when (gesture) {
-                    Gesture.CATCH -> drawUpArrow(center, colors.tertiary)
-                    Gesture.BANISH -> drawCircleArrow(center, size.minDimension * 0.38f, colors.tertiary)
-                    Gesture.CANCEL -> drawShakeWaves(center, colors.tertiary)
+                if (inputMode == InputCondition.CAMERA) {
+                    // Stylized hand palm icon for camera gestures
+                    val palmR = size.minDimension * 0.14f
+                    drawCircle(color = colors.primary, radius = palmR, center = center, style = Stroke(2.5.dp.toPx()))
+                    when (gesture) {
+                        Gesture.CATCH -> {
+                            // Inward arrows showing palm closing into fist
+                            val d = size.minDimension * 0.32f
+                            drawLine(colors.tertiary, Offset(center.x, center.y - d), Offset(center.x, center.y - palmR - 4.dp.toPx()), 3.dp.toPx(), StrokeCap.Round)
+                            drawLine(colors.tertiary, Offset(center.x - d, center.y), Offset(center.x - palmR - 4.dp.toPx(), center.y), 3.dp.toPx(), StrokeCap.Round)
+                            drawLine(colors.tertiary, Offset(center.x + d, center.y), Offset(center.x + palmR + 4.dp.toPx(), center.y), 3.dp.toPx(), StrokeCap.Round)
+                        }
+                        Gesture.BANISH -> drawCircleArrow(center, size.minDimension * 0.38f, colors.tertiary)
+                        Gesture.CANCEL -> drawShakeWaves(center, colors.tertiary)
+                    }
+                } else {
+                    // Phone outline for IMU gestures
+                    val phoneW = size.width * 0.24f
+                    val phoneH = size.height * 0.40f
+                    drawRoundRect(
+                        color = colors.primary,
+                        topLeft = Offset(center.x - phoneW / 2f, center.y - phoneH / 2f + 10.dp.toPx()),
+                        size = Size(phoneW, phoneH),
+                        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                        style = Stroke(width = 2.5.dp.toPx()),
+                    )
+                    when (gesture) {
+                        Gesture.CATCH -> drawUpArrow(center, colors.tertiary)
+                        Gesture.BANISH -> drawCircleArrow(center, size.minDimension * 0.38f, colors.tertiary)
+                        Gesture.CANCEL -> drawShakeWaves(center, colors.tertiary)
+                    }
                 }
             }
 
             Text(
-                text = gestureMotionCaption(gesture, inputMode),
+                text = caption,
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
             )
@@ -438,8 +502,12 @@ private fun TrainingFeedbackBanner(state: TrainingUiState) {
         BannerTone.NEUTRAL -> colors.surfaceContainerHigh to colors.onSurfaceVariant
     }
 
+    val motion = MaterialTheme.motionScheme
     AnimatedContent(
         targetState = Triple(state.bannerTitle, state.bannerSubtitle, state.bannerTone),
+        transitionSpec = {
+            fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+        },
         label = "training_banner",
     ) { (title, subtitle, _) ->
         Surface(

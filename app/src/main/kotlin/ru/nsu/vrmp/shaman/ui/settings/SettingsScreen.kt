@@ -14,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -73,32 +74,39 @@ fun SettingsScreen(
         ) {
             InputCondition.entries.forEach { mode ->
                 val selected = draft.inputMode == mode
-                FilledTonalButton(
-                    onClick = {
-                        draft = draft.copy(inputMode = mode)
-                        savedBannerVisible = false
-                    },
-                    colors = if (selected) {
-                        ButtonDefaults.filledTonalButtonColors(
-                            containerColor = colors.primaryContainer,
-                            contentColor = colors.onPrimaryContainer,
+                val onSelect = {
+                    draft = draft.copy(inputMode = mode)
+                    savedBannerVisible = false
+                }
+                val padding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
+                if (selected) {
+                    Button(
+                        onClick = onSelect,
+                        contentPadding = padding,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            text = inputModeLabel(mode),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
                         )
-                    } else {
-                        ButtonDefaults.filledTonalButtonColors(
-                            containerColor = colors.surfaceContainerHigh,
-                            contentColor = colors.onSurfaceVariant,
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onSelect,
+                        contentPadding = padding,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            text = inputModeLabel(mode),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
                         )
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 44.dp),
-                ) {
-                    Text(
-                        text = inputModeLabel(mode),
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                    )
+                    }
                 }
             }
         }

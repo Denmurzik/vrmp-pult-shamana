@@ -180,24 +180,37 @@ fun CalibrationScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (onBack != null) {
-            ScreenHeader(title = "Калибровка", onBack = onBack)
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "Калибровка",
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.onSurface,
+            ScreenHeader(
+                title = "Калибровка",
+                onBack = onBack,
+                trailing = {
+                    OutlinedButton(
+                        onClick = onReset,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("Сбросить")
+                    }
+                },
             )
-            OutlinedButton(
-                onClick = onReset,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                modifier = Modifier.heightIn(min = 48.dp),
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Сбросить")
+                Text(
+                    text = "Калибровка",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onSurface,
+                )
+                OutlinedButton(
+                    onClick = onReset,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Сбросить")
+                }
             }
         }
 

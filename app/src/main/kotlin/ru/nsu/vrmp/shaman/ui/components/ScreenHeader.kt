@@ -31,10 +31,10 @@ fun ScreenHeader(
     ) {
         OutlinedButton(
             onClick = onBack,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            modifier = Modifier.heightIn(min = 44.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.heightIn(min = 48.dp),
         ) {
-            Text("Назад")
+            Text("← Назад", style = MaterialTheme.typography.labelLarge)
         }
         Text(
             text = title,

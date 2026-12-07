@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -205,8 +207,12 @@ fun DatasetScreen(
                         modifier = Modifier.weight(1f),
                     )
                     if (onRequestCamera != null) {
-                        TextButton(onClick = onRequestCamera) {
-                            Text("Подключить")
+                        FilledTonalButton(
+                            onClick = onRequestCamera,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text("Подключить", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -218,15 +224,17 @@ fun DatasetScreen(
                 color = colors.primary,
             )
         }
+        if (onBack == null) {
+            Text(
+                text = "Датасет",
+                style = MaterialTheme.typography.headlineMedium,
+                color = colors.onSurface,
+            )
+        }
         Text(
-            text = "Сбор размеченных записей",
-            style = MaterialTheme.typography.titleMedium,
+            text = "Сбор размеченных записей жестов и нулевых потоков",
+            style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
-        )
-        Text(
-            text = "Датасет",
-            style = MaterialTheme.typography.headlineMedium,
-            color = colors.onSurface,
         )
 
         DatasetBanner(
@@ -347,8 +355,13 @@ private fun GestureSelectorSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Gesture.entries.forEach { gesture ->
+                    val shortLabel = when (gesture) {
+                        Gesture.CATCH -> "Рывок"
+                        Gesture.BANISH -> "Круг"
+                        Gesture.CANCEL -> "Тряска"
+                    }
                     SelectableOptionButton(
-                        label = DatasetCaptureSession.gestureDisplayNameRu(gesture),
+                        label = shortLabel,
                         selected = selectedGesture == gesture,
                         enabled = enabled,
                         onClick = { onSelectGesture(gesture) },
@@ -634,21 +647,34 @@ private fun SelectableOptionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val padding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
     if (selected) {
         Button(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier.heightIn(min = 44.dp),
+            contentPadding = padding,
+            modifier = modifier.heightIn(min = 48.dp),
         ) {
-            Text(label, maxLines = 1)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     } else {
         OutlinedButton(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier.heightIn(min = 44.dp),
+            contentPadding = padding,
+            modifier = modifier.heightIn(min = 48.dp),
         ) {
-            Text(label, maxLines = 1)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

@@ -44,6 +44,7 @@ fun RadarArcCard(
     gameState: GameState,
     onSwipeScan: (deltaYawRad: Double) -> Unit,
     modifier: Modifier = Modifier,
+    hint: String = "Свайп влево или вправо вращает сканер",
 ) {
     val colorScheme = MaterialTheme.colorScheme
     var widthPx by remember { mutableFloatStateOf(1f) }
@@ -104,7 +105,7 @@ fun RadarArcCard(
             }
 
             Text(
-                text = "Свайп влево или вправо вращает сканер",
+                text = hint,
                 style = MaterialTheme.typography.bodySmall,
                 color = colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

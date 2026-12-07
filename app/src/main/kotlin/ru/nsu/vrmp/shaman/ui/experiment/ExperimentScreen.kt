@@ -294,17 +294,13 @@ private fun ExperimentSetupView(
     ) {
         if (onBack != null) {
             ScreenHeader(title = "Эксперимент", onBack = onBack)
+        } else {
+            Text(
+                text = "Эксперимент",
+                style = MaterialTheme.typography.headlineMedium,
+                color = colors.onSurface,
+            )
         }
-        Text(
-            text = "Режим экспериментатора",
-            style = MaterialTheme.typography.titleMedium,
-            color = colors.onSurfaceVariant,
-        )
-        Text(
-            text = "Эксперимент",
-            style = MaterialTheme.typography.headlineMedium,
-            color = colors.onSurface,
-        )
         Text(
             text = "Порядок по латинскому квадрату · 1 мин тренировка (сид ${ExperimentProtocol.TRAINING_SEED}) + 3×60 с задание.",
             style = MaterialTheme.typography.bodyMedium,
@@ -332,8 +328,13 @@ private fun ExperimentSetupView(
                     label = "Позиция",
                     modifier = Modifier.weight(1f),
                 )
+                val seedRange = if (block.roundSeeds.size > 1) {
+                    "${block.roundSeeds.first()}–${block.roundSeeds.last()}"
+                } else {
+                    block.seed.toString()
+                }
                 InfoMetricCard(
-                    value = block.roundSeeds.joinToString("·"),
+                    value = seedRange,
                     label = "Сиды раундов",
                     modifier = Modifier.weight(1f),
                 )
@@ -629,9 +630,10 @@ private fun InfoMetricCard(
         ) {
             Text(
                 text = value,
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
             )
             Text(
                 text = label,

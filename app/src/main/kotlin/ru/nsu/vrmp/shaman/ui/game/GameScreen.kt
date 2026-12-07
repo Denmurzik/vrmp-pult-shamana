@@ -356,7 +356,14 @@ fun GameScreen(
                 )
             }
             if (onEnableMicrophone != null) {
-                TextButton(onClick = onEnableMicrophone) { Text("Разрешить микрофон для рассеивания тумана") }
+                FilledTonalButton(
+                    onClick = onEnableMicrophone,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text("Разрешить микрофон для рассеивания тумана")
+                }
             }
         }
 
@@ -364,6 +371,11 @@ fun GameScreen(
         RadarArcCard(
             gameState = game,
             onSwipeScan = onSwipeScan,
+            hint = if (state.inputMode == InputCondition.TOUCH) {
+                "Свайп влево или вправо вращает сканер"
+            } else {
+                "Поворачивайте телефон для сканирования"
+            },
         )
 
         // Legend / visible target hint without leaking hidden spirits

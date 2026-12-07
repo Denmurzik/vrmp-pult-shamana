@@ -1,5 +1,6 @@
 package ru.nsu.vrmp.shaman.ui.menu
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -103,23 +104,38 @@ fun MenuScreen(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 68.dp)
                 .clickable(onClick = onExperiment),
             shape = MaterialTheme.shapes.large,
-            color = colors.surfaceContainer,
+            color = colors.surfaceContainerHigh,
+            border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.5f)),
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Эксперимент",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = "Запустить исследовательскую сессию",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
                 Text(
-                    text = "Эксперимент",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.onSurface,
-                )
-                Text(
-                    text = "Запустить исследовательскую сессию",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
+                    text = "→",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.primary,
                 )
             }
         }
@@ -129,51 +145,34 @@ fun MenuScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             OutlinedButton(
+                onClick = onCalibration,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 52.dp),
+            ) {
+                Text("Калибровка", maxLines = 1)
+            }
+            OutlinedButton(
                 onClick = onDataset,
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 52.dp),
             ) {
-                Text("Запись датасета")
-            }
-            OutlinedButton(
-                onClick = onSettings,
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 52.dp),
-            ) {
-                Text("Настройки")
+                Text("Датасет", maxLines = 1)
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+        OutlinedButton(
+            onClick = onSettings,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp),
         ) {
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = colors.surfaceContainerHigh,
-            ) {
-                Text(
-                    text = "Управление · ${inputModeChipLabel(inputMode)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-            }
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = colors.surfaceContainerHigh,
-                modifier = Modifier.clickable(onClick = onCalibration),
-            ) {
-                Text(
-                    text = "Калибровка",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.primary,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-            }
+            Text(
+                text = "Настройки · Управление: ${inputModeChipLabel(inputMode)}",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+            )
         }
     }
 }

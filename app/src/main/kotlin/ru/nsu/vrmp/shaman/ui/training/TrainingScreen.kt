@@ -268,12 +268,12 @@ fun TrainingScreen(
                 color = colors.onSurface,
             )
             Text(
-                text = gestureHint(currentGesture),
+                text = gestureHint(currentGesture, state.inputMode),
                 style = MaterialTheme.typography.bodyLarge,
                 color = colors.onSurfaceVariant,
             )
 
-            GestureIllustrationCard(gesture = currentGesture)
+            GestureIllustrationCard(gesture = currentGesture, inputMode = state.inputMode)
 
             val progress = (currentStep.successCount.toFloat() / training.targetReps.toFloat()).coerceIn(0f, 1f)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -330,7 +330,7 @@ fun TrainingScreen(
 }
 
 @Composable
-private fun GestureIllustrationCard(gesture: Gesture) {
+private fun GestureIllustrationCard(gesture: Gesture, inputMode: InputCondition) {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -367,7 +367,7 @@ private fun GestureIllustrationCard(gesture: Gesture) {
             }
 
             Text(
-                text = gestureMotionCaption(gesture),
+                text = gestureMotionCaption(gesture, inputMode),
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
             )
@@ -526,16 +526,40 @@ private fun gestureButtonLabel(gesture: Gesture): String = when (gesture) {
     Gesture.CANCEL -> "Отмена"
 }
 
-private fun gestureHint(gesture: Gesture): String = when (gesture) {
-    Gesture.CATCH -> "Сделайте короткий резкий рывок телефоном вверх (или нажмите «Поймать» в тач-режиме)."
-    Gesture.BANISH -> "Опишите круг телефоном перед собой (или нажмите «Изгнать» в тач-режиме)."
-    Gesture.CANCEL -> "Встряхните телефон в течение 2 с после команды (или нажмите «Отмена»)."
+private fun gestureHint(gesture: Gesture, inputMode: InputCondition): String = when (inputMode) {
+    InputCondition.CAMERA -> when (gesture) {
+        Gesture.CATCH -> "Покажите открытую ладонь фронтальной камере и сожмите её в кулак."
+        Gesture.BANISH -> "Опишите круг кончиком указательного пальца перед фронтальной камерой."
+        Gesture.CANCEL -> "Помашите ладонью из стороны в сторону перед камерой."
+    }
+    InputCondition.TOUCH -> when (gesture) {
+        Gesture.CATCH -> "Нажмите кнопку «Выполнить: Поймать» ниже."
+        Gesture.BANISH -> "Нажмите кнопку «Выполнить: Изгнать» ниже."
+        Gesture.CANCEL -> "Нажмите кнопку «Выполнить: Отмена» ниже."
+    }
+    InputCondition.THRESHOLD, InputCondition.DTW -> when (gesture) {
+        Gesture.CATCH -> "Сделайте короткий резкий рывок телефоном вверх."
+        Gesture.BANISH -> "Опишите круг телефоном перед собой."
+        Gesture.CANCEL -> "Энергично встряхните телефон."
+    }
 }
 
-private fun gestureMotionCaption(gesture: Gesture): String = when (gesture) {
-    Gesture.CATCH -> "Рывок телефона вверх"
-    Gesture.BANISH -> "Круг телефоном"
-    Gesture.CANCEL -> "Встряхивание телефона"
+private fun gestureMotionCaption(gesture: Gesture, inputMode: InputCondition): String = when (inputMode) {
+    InputCondition.CAMERA -> when (gesture) {
+        Gesture.CATCH -> "Ладонь → кулак перед камерой"
+        Gesture.BANISH -> "Круг указательным пальцем"
+        Gesture.CANCEL -> "Взмах ладонью"
+    }
+    InputCondition.TOUCH -> when (gesture) {
+        Gesture.CATCH -> "Кнопка «Поймать»"
+        Gesture.BANISH -> "Кнопка «Изгнать»"
+        Gesture.CANCEL -> "Кнопка «Отмена»"
+    }
+    InputCondition.THRESHOLD, InputCondition.DTW -> when (gesture) {
+        Gesture.CATCH -> "Рывок телефона вверх"
+        Gesture.BANISH -> "Круг телефоном"
+        Gesture.CANCEL -> "Встряхивание телефона"
+    }
 }
 
 @Preview(showBackground = true)

@@ -200,13 +200,13 @@ CLI в `bench/src/main/kotlin/ru/nsu/vrmp/shaman/bench/`:
 - `RecordingLoader` загружает сессии (`meta.json`, `imu.csv`, `hand.csv`, `labels.csv`), объединяет кадры IMU и камеры в хронологическом порядке (`tNanos`), трактует отсутствие меток или строки `gesture="null"` как нулевой поток.
 - `StreamingEvaluator` прогоняет кадры через любой `GestureRecognizer` без подглядывания в метки, делает 1-к-1 сопоставление с настраиваемым окном допуска (`--tolerance-ms`, по умолчанию 500 мс) и считает precision / recall / F1 по классам и macro, матрицу ошибок (с классом `NONE`), FP/мин на нулевом потоке, F1 по скоростям (`slow`, `normal`, `fast`), медиану/p95 задержки (`tEmit - tEnd` и `tEmit - label.tEndNs`) и CPU-время на кадр (мкс).
 - `DtwSplitPlanner` формирует разбиения без утечки данных для режимов `standard`, `personal` (первые `k=5` сегментов каждого жеста участника — эталоны, остальные — тест) и `loso` (leave-one-subject-out).
-- `RecognizerRegistry` содержит `"touch"` из коробки и принимает фабрики для остальных распознавателей (`"threshold"`, `"dtw"`, `"camera"`).
-- `CsvReportWriter` пишет `metrics.csv`, `confusion_matrix.csv` и `speed_f1.csv` в формате `Locale.US` (точка в дробях).
+- `RecognizerRegistry` содержит все четыре распознавателя (`"touch"`, `"threshold"`, `"dtw"`, `"camera"`) с преобразованием `TemplateSegment` → `DtwTemplate` и валидацией параметров CLI (`--param key=value`).
+- `CsvReportWriter` пишет `metrics.csv` (включая колонку `params`), `confusion_matrix.csv`, `speed_f1.csv` в формате `Locale.US` (точка в дробях) и `run_meta.json` с метаданными прогона и параметрами.
 - Синтетические сэмплы для smoke-проверки лежат в `data/samples/demo_01/` и `data/samples/demo_null_01/`.
 
 Пример запуска:
 ```bash
-./gradlew :bench:run --args="--input data/samples --recognizer touch --out build/bench-out --mode standard --tolerance-ms 500"
+./gradlew :bench:run --args="--input data/samples --recognizer dtw --out build/bench-out --mode loso --tolerance-ms 500 --param bandRatio=0.2 --param rejectThreshold=1.5"
 ```
 
 ## Сборка и проверки

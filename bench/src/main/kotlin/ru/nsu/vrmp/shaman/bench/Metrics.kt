@@ -102,4 +102,5 @@ data class EvaluationReport(
     val bySpeed: Map<GestureSpeed, SpeedMetrics>,
     val latency: LatencyStats,
     val cpu: CpuStats,
+    val params: Map<String, String> = emptyMap(),
 )

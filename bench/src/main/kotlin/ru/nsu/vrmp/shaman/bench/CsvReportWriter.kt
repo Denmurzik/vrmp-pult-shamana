@@ -5,7 +5,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
 
-/** Writes [EvaluationReport] tables (`metrics.csv`, `confusion_matrix.csv`, `speed_f1.csv`) using `Locale.US`. */
+/**
+ * Writes [EvaluationReport] tables (`metrics.csv`, `confusion_matrix.csv`, `speed_f1.csv`)
+ * using `Locale.US`, plus `run_meta.json` with recognizer, mode, and `--param` overrides.
+ */
 object CsvReportWriter {
 
     fun write(report: EvaluationReport, outPath: Path): List<Path> {
@@ -19,19 +22,21 @@ object CsvReportWriter {
 
         val confusionFile = outDir.resolve("confusion_matrix.csv")
         val speedFile = outDir.resolve("speed_f1.csv")
+        val metaFile = outDir.resolve("run_meta.json")
 
         Files.writeString(metricsFile, formatMetricsCsv(report))
         Files.writeString(confusionFile, formatConfusionCsv(report.confusionMatrix))
         Files.writeString(speedFile, formatSpeedCsv(report))
+        Files.writeString(metaFile, formatRunMetaJson(report))
 
-        return listOf(metricsFile, confusionFile, speedFile)
+        return listOf(metricsFile, confusionFile, speedFile, metaFile)
     }
 
     private fun formatMetricsCsv(report: EvaluationReport): String = buildString {
         appendLine(
             "recognizer,mode,class,tp,fp,fn,precision,recall,f1," +
                 "fp_per_min,null_duration_min,latency_median_ms,latency_p95_ms," +
-                "end_to_label_median_ms,end_to_label_p95_ms,cpu_mean_us,cpu_p95_us,total_frames",
+                "end_to_label_median_ms,end_to_label_p95_ms,cpu_mean_us,cpu_p95_us,total_frames,params",
         )
         for (gesture in Gesture.entries) {
             val m = report.perClass.getValue(gesture)
@@ -45,6 +50,10 @@ object CsvReportWriter {
         label: String,
         m: ClassMetrics,
     ) {
+        val paramsCell = report.params.entries
+            .sortedBy { it.key }
+            .joinToString(";") { (k, v) -> "$k=$v" }
+            .replace(',', '_')
         appendLine(
             listOf(
                 report.recognizerId,
@@ -65,6 +74,7 @@ object CsvReportWriter {
                 fmt(report.cpu.meanUs),
                 fmt(report.cpu.p95Us),
                 report.cpu.totalFrames.toString(),
+                paramsCell,
             ).joinToString(","),
         )
     }
@@ -97,6 +107,37 @@ object CsvReportWriter {
                     fmt(m.f1),
                 ).joinToString(","),
             )
+        }
+    }
+
+    private fun formatRunMetaJson(report: EvaluationReport): String = buildString {
+        appendLine("{")
+        appendLine("  \"recognizer\": \"${escapeJson(report.recognizerId)}\",")
+        appendLine("  \"mode\": \"${escapeJson(report.mode.cliName)}\",")
+        val sortedParams = report.params.entries.sortedBy { it.key }
+        if (sortedParams.isEmpty()) {
+            appendLine("  \"params\": {}")
+        } else {
+            appendLine("  \"params\": {")
+            sortedParams.forEachIndexed { idx, (k, v) ->
+                val comma = if (idx < sortedParams.lastIndex) "," else ""
+                appendLine("    \"${escapeJson(k)}\": \"${escapeJson(v)}\"$comma")
+            }
+            appendLine("  }")
+        }
+        appendLine("}")
+    }
+
+    private fun escapeJson(value: String): String = buildString(value.length) {
+        for (ch in value) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(ch)
+            }
         }
     }
 

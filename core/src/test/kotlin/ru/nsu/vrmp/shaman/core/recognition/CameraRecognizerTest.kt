@@ -142,6 +142,22 @@ class CameraRecognizerTest {
         assertEquals(Gesture.BANISH, events.filterIsInstance<RecognizerEvent.Detected>().single().gesture)
     }
 
+    @Test
+    fun `custom config overrides closedHandCurl and circleWindowNanos`() {
+        val strictFist = CameraRecognizer(CameraRecognizer.Config(closedHandCurl = 0.99))
+        strictFist.onFrame(hand(0))
+        strictFist.onFrame(hand(20, flex = 0.5))
+        assertTrue(strictFist.onFrame(hand(40, flex = 1.0)).none { it is RecognizerEvent.Detected })
+
+        val shortWindow = CameraRecognizer(CameraRecognizer.Config(circleWindowNanos = 400 * MS))
+        val events = (0..16).flatMap { step ->
+            val angle = step * PI / 8
+            val tip = Vec3(0.49 + 0.08 * cos(angle), 0.37 + 0.08 * sin(angle), 0.0)
+            shortWindow.onFrame(hand(step * 50L, indexTip = tip))
+        }
+        assertTrue(events.none { it is RecognizerEvent.Detected })
+    }
+
     private fun hand(
         timeMs: Long,
         flex: Double = 0.0,

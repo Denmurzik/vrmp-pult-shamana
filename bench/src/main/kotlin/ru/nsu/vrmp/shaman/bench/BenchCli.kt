@@ -10,6 +10,7 @@ data class BenchArgs(
     val mode: EvaluationMode = EvaluationMode.STANDARD,
     val toleranceMs: Long = 500L,
     val templatesPerGesture: Int = 5,
+    val params: Map<String, String> = emptyMap(),
 )
 
 /** CLI parser and runner for `:bench`. */
@@ -17,7 +18,7 @@ object BenchCli {
 
     const val USAGE: String =
         "Usage: bench --input <sessions-dir> --recognizer <id> --out <dir-or-csv> " +
-            "[--mode standard|personal|loso] [--tolerance-ms 500] [--templates-per-gesture 5]"
+            "[--mode standard|personal|loso] [--tolerance-ms 500] [--templates-per-gesture 5] [--param key=value]"
 
     fun parseArgs(args: Array<String>): BenchArgs {
         var input: String? = null
@@ -26,6 +27,7 @@ object BenchCli {
         var mode = EvaluationMode.STANDARD
         var toleranceMs = 500L
         var templatesPerGesture = 5
+        val params = linkedMapOf<String, String>()
 
         var i = 0
         while (i < args.size) {
@@ -39,8 +41,23 @@ object BenchCli {
                 "--recognizer" -> recognizer = nextValue()
                 "--out" -> out = nextValue()
                 "--mode" -> mode = EvaluationMode.parse(nextValue())
-                "--tolerance-ms" -> toleranceMs = nextValue().toLong()
-                "--templates-per-gesture" -> templatesPerGesture = nextValue().toInt()
+                "--tolerance-ms" -> toleranceMs = nextValue().toLongOrNull()
+                    ?: throw IllegalArgumentException("Invalid --tolerance-ms value\n$USAGE")
+                "--templates-per-gesture" -> templatesPerGesture = nextValue().toIntOrNull()
+                    ?: throw IllegalArgumentException("Invalid --templates-per-gesture value\n$USAGE")
+                "--param" -> {
+                    val raw = nextValue()
+                    val eq = raw.indexOf('=')
+                    require(eq > 0 && eq < raw.length - 1) {
+                        "Invalid --param '$raw': expected key=value\n$USAGE"
+                    }
+                    val key = raw.substring(0, eq).trim()
+                    val value = raw.substring(eq + 1).trim()
+                    require(key.isNotEmpty() && value.isNotEmpty()) {
+                        "Invalid --param '$raw': expected non-empty key=value\n$USAGE"
+                    }
+                    params[key] = value
+                }
                 else -> throw IllegalArgumentException("Unknown argument '$flag'\n$USAGE")
             }
             i++
@@ -57,6 +74,7 @@ object BenchCli {
             mode = mode,
             toleranceMs = toleranceMs,
             templatesPerGesture = templatesPerGesture,
+            params = params.toMap(),
         )
     }
 
@@ -65,7 +83,7 @@ object BenchCli {
         registry: RecognizerRegistry = RecognizerRegistry.default(),
     ): EvaluationReport {
         val parsed = parseArgs(args)
-        val factory = registry.factoryFor(parsed.recognizerId)
+        val factory = registry.factoryFor(parsed.recognizerId, parsed.params)
         val sessions = RecordingLoader.loadDataset(parsed.inputDir)
         val folds = DtwSplitPlanner.plan(
             sessions = sessions,
@@ -78,7 +96,7 @@ object BenchCli {
             recognizerId = parsed.recognizerId,
             mode = parsed.mode,
             factory = factory,
-        )
+        ).copy(params = parsed.params)
         CsvReportWriter.write(report, parsed.outPath)
         return report
     }

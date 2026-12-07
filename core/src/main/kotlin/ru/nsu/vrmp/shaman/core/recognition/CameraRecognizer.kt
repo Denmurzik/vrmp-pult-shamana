@@ -8,7 +8,37 @@ import ru.nsu.vrmp.shaman.core.input.InputFrame
 import ru.nsu.vrmp.shaman.core.math.Vec3
 
 /** Recognizes discrete commands from one hand tracked by MediaPipe. */
-class CameraRecognizer : GestureRecognizer {
+class CameraRecognizer(
+    private val config: Config = Config(),
+) : GestureRecognizer {
+    data class Config(
+        val openHandCurl: Double = OPEN_HAND_CURL,
+        val fistCandidateCurl: Double = FIST_CANDIDATE_CURL,
+        val closedHandCurl: Double = CLOSED_HAND_CURL,
+        val fistWindowNanos: Long = FIST_WINDOW_NS,
+        val handLossNanos: Long = HAND_LOSS_NS,
+        val waveWindowNanos: Long = WAVE_WINDOW_NS,
+        val circleWindowNanos: Long = CIRCLE_WINDOW_NS,
+        val minCircleAngle: Double = MIN_CIRCLE_ANGLE,
+    ) {
+        init {
+            require(openHandCurl in 0.0..1.0) { "openHandCurl must be in [0, 1], got $openHandCurl" }
+            require(fistCandidateCurl in openHandCurl..1.0) {
+                "fistCandidateCurl must be in [openHandCurl, 1], got $fistCandidateCurl"
+            }
+            require(closedHandCurl in fistCandidateCurl..1.0) {
+                "closedHandCurl must be in [fistCandidateCurl, 1], got $closedHandCurl"
+            }
+            require(fistWindowNanos > 0L) { "fistWindowNanos must be > 0, got $fistWindowNanos" }
+            require(handLossNanos > 0L) { "handLossNanos must be > 0, got $handLossNanos" }
+            require(waveWindowNanos > 0L) { "waveWindowNanos must be > 0, got $waveWindowNanos" }
+            require(circleWindowNanos > 0L) { "circleWindowNanos must be > 0, got $circleWindowNanos" }
+            require(minCircleAngle > 0.0 && minCircleAngle.isFinite()) {
+                "minCircleAngle must be finite and > 0, got $minCircleAngle"
+            }
+        }
+    }
+
     override val id: String = "camera"
 
     private var lastHandAt: Long? = null
@@ -27,7 +57,7 @@ class CameraRecognizer : GestureRecognizer {
         if (frame !is HandFrame) return emptyList()
         val time = frame.tNanos
         val events = mutableListOf<RecognizerEvent>()
-        if (lastHandAt?.let { time - it > HAND_LOSS_NS } == true) {
+        if (lastHandAt?.let { time - it > config.handLossNanos } == true) {
             events.rejectCandidate(time, "hand lost")
             reset()
         }
@@ -41,30 +71,30 @@ class CameraRecognizer : GestureRecognizer {
         lastHandAt = time
         val curls = FINGER_BASES.map { fingerCurl(points, it) }
         val curl = curls.min()
-        val openHand = curls.max() <= OPEN_HAND_CURL
-        if (curl <= OPEN_HAND_CURL && candidate?.gesture == Gesture.CATCH) {
+        val openHand = curls.max() <= config.openHandCurl
+        if (curl <= config.openHandCurl && candidate?.gesture == Gesture.CATCH) {
             events.rejectCandidate(time, "hand reopened")
             fistArmedAt = null
         }
         if (openHand) fistArmedAt = time
-        if (candidate?.let { it.gesture == Gesture.CATCH && time - it.tNanos > FIST_WINDOW_NS } == true) {
+        if (candidate?.let { it.gesture == Gesture.CATCH && time - it.tNanos > config.fistWindowNanos } == true) {
             events.rejectCandidate(time, "fist timed out")
             fistArmedAt = null
         }
-        val recentlyOpen = fistArmedAt?.let { time - it <= FIST_WINDOW_NS } == true
-        if (curl >= FIST_CANDIDATE_CURL && (candidate?.gesture == Gesture.CATCH || recentlyOpen)) {
+        val recentlyOpen = fistArmedAt?.let { time - it <= config.fistWindowNanos } == true
+        if (curl >= config.fistCandidateCurl && (candidate?.gesture == Gesture.CATCH || recentlyOpen)) {
             events.startCandidate(Gesture.CATCH, time)
             motion.clear()
-            if (curl >= CLOSED_HAND_CURL) {
+            if (curl >= config.closedHandCurl) {
                 events.detect(Gesture.CATCH, curl, checkNotNull(candidate).tNanos, time)
                 fistArmedAt = null
             }
             return events
         }
-        if (candidate?.gesture == Gesture.CATCH || curl >= CLOSED_HAND_CURL) return events
+        if (candidate?.gesture == Gesture.CATCH || curl >= config.closedHandCurl) return events
 
         candidate?.let {
-            val window = if (it.gesture == Gesture.CANCEL) WAVE_WINDOW_NS else CIRCLE_WINDOW_NS
+            val window = if (it.gesture == Gesture.CANCEL) config.waveWindowNanos else config.circleWindowNanos
             if (time - it.tNanos > window) events.rejectCandidate(time, "motion timed out")
         }
         val palm = (FINGER_BASES.fold(points[WRIST]) { sum, index -> sum + points[index] } / 5.0).copy(z = 0.0)
@@ -72,7 +102,7 @@ class CameraRecognizer : GestureRecognizer {
         if (!recordMotion(sample, palmLength)) return events
 
         val wave = waveEvidence(time, palmLength)
-        val circle = if (wave?.complete == true) null else circleEvidence(palmLength)
+        val circle = if (wave?.complete == true) null else circleEvidence(time, palmLength)
         val confirmed = wave?.takeIf { it.complete } ?: circle?.takeIf { it.complete }
         if (confirmed != null) {
             events.startCandidate(confirmed.gesture, time)
@@ -110,7 +140,8 @@ class CameraRecognizer : GestureRecognizer {
     }
 
     private fun recordMotion(sample: MotionSample, palmLength: Double): Boolean {
-        while (motion.isNotEmpty() && sample.time - motion.first().time > CIRCLE_WINDOW_NS) {
+        val maxWindow = maxOf(config.circleWindowNanos, config.waveWindowNanos)
+        while (motion.isNotEmpty() && sample.time - motion.first().time > maxWindow) {
             motion.removeFirst()
         }
         val previous = motion.lastOrNull()
@@ -127,7 +158,7 @@ class CameraRecognizer : GestureRecognizer {
     }
 
     private fun waveEvidence(time: Long, palmLength: Double): MotionEvidence? {
-        val samples = motion.dropWhile { time - it.time > WAVE_WINDOW_NS }
+        val samples = motion.dropWhile { time - it.time > config.waveWindowNanos }
         val start = samples.first()
         val minStep = palmLength * WAVE_STEP_RATIO
         var direction = 0
@@ -155,10 +186,11 @@ class CameraRecognizer : GestureRecognizer {
         return MotionEvidence(Gesture.CANCEL, start.time, reversals >= 2, 1.0)
     }
 
-    private fun circleEvidence(palmLength: Double): MotionEvidence? {
+    private fun circleEvidence(time: Long, palmLength: Double): MotionEvidence? {
+        val windowSamples = motion.dropWhile { time - it.time > config.circleWindowNanos }
         var partial: MotionEvidence? = null
-        for (start in 0..(motion.size - MIN_CIRCLE_SAMPLES)) {
-            val samples = motion.subList(start, motion.size)
+        for (start in 0..(windowSamples.size - MIN_CIRCLE_SAMPLES)) {
+            val samples = windowSamples.subList(start, windowSamples.size)
             val width = samples.maxOf { it.tip.x } - samples.minOf { it.tip.x }
             val height = samples.maxOf { it.tip.y } - samples.minOf { it.tip.y }
             if (minOf(width, height) < palmLength * MIN_CIRCLE_SPAN_RATIO) continue
@@ -185,7 +217,7 @@ class CameraRecognizer : GestureRecognizer {
             val angle = abs(winding)
             if (angle < CIRCLE_CANDIDATE_ANGLE || angle < totalTurn * MIN_TURN_CONSISTENCY) continue
             val endGap = (samples.last().tip - samples.first().tip).norm()
-            val closed = angle >= MIN_CIRCLE_ANGLE && endGap <= meanRadius * MAX_CIRCLE_GAP_RATIO
+            val closed = angle >= config.minCircleAngle && endGap <= meanRadius * MAX_CIRCLE_GAP_RATIO
             val evidence = MotionEvidence(Gesture.BANISH, samples.first().time, closed, (angle / (2 * PI)).coerceAtMost(1.0))
             if (closed) return evidence
             if (partial == null) partial = evidence

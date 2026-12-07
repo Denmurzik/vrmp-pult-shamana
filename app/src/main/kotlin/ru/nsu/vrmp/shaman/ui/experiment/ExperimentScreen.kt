@@ -114,14 +114,18 @@ fun ExperimentRoute(
     if (needsImu && lifecycle != null) {
         LaunchedEffect(lifecycle, controller, activeCondition) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                val active = java.util.concurrent.atomic.AtomicBoolean(true)
                 val listener: (ru.nsu.vrmp.shaman.core.input.ImuFrame) -> Unit = { frame ->
-                    mainExecutor.execute { controller.onImuFrame(frame) }
+                    if (active.get()) {
+                        mainExecutor.execute { if (active.get()) controller.onImuFrame(frame) }
+                    }
                 }
                 imuStream.addListener(listener)
                 imuStream.start()
                 try {
                     awaitCancellation()
                 } finally {
+                    active.set(false)
                     imuStream.removeListener(listener)
                     imuStream.stop()
                 }

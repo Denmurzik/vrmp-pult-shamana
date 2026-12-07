@@ -120,8 +120,11 @@ internal fun GameRoute(
                 PackageManager.PERMISSION_GRANTED
             val subscription = sensors.subscribe(controller::onProximityChanged, controller::onChargerConnected)
             setVolumeHandler(controller::onVolumePressed)
+            val active = java.util.concurrent.atomic.AtomicBoolean(true)
             val imuListener: (ru.nsu.vrmp.shaman.core.input.ImuFrame) -> Unit = { frame ->
-                mainExecutor.execute { controller.onImuFrame(frame) }
+                if (active.get()) {
+                    mainExecutor.execute { if (active.get()) controller.onImuFrame(frame) }
+                }
             }
             val needsImu = settings.inputMode != InputCondition.TOUCH
             if (needsImu) {
@@ -131,6 +134,7 @@ internal fun GameRoute(
             try {
                 awaitCancellation()
             } finally {
+                active.set(false)
                 setVolumeHandler(null)
                 subscription.close()
                 if (needsImu) {

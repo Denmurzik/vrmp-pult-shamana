@@ -13,6 +13,8 @@ import ru.nsu.vrmp.shaman.core.feedback.CuePattern
 import ru.nsu.vrmp.shaman.core.feedback.FeedbackCue
 import ru.nsu.vrmp.shaman.core.feedback.FeedbackPlanner
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -33,9 +35,11 @@ class AndroidFeedbackPlayer(context: Context) : FeedbackPlayer {
 
     private val vibrator: Vibrator? = resolveVibrator(context)
     private val audioExecutor = Executors.newSingleThreadExecutor()
+    private val released = AtomicBoolean(false)
     private var activeTrack: AudioTrack? = null
 
     override fun play(cue: FeedbackCue) {
+        if (released.get()) return
         when (cue) {
             is FeedbackCue.ProximityPulse -> {
                 vibrateOneShot(durationMs = 35L, amplitude = cue.amplitude)
@@ -51,12 +55,17 @@ class AndroidFeedbackPlayer(context: Context) : FeedbackPlayer {
     }
 
     override fun release() {
-        audioExecutor.execute {
-            activeTrack?.runCatching {
-                stop()
-                release()
+        if (!released.compareAndSet(false, true)) return
+        try {
+            audioExecutor.execute {
+                activeTrack?.runCatching {
+                    stop()
+                    release()
+                }
+                activeTrack = null
             }
-            activeTrack = null
+        } catch (_: RejectedExecutionException) {
+            // Executor already terminated.
         }
         audioExecutor.shutdown()
     }
@@ -79,9 +88,11 @@ class AndroidFeedbackPlayer(context: Context) : FeedbackPlayer {
     }
 
     private fun playToneSequence(frequenciesHz: DoubleArray, durationPerToneMs: Int) {
-        if (frequenciesHz.isEmpty()) return
-        audioExecutor.execute {
-            val pcm = synthesizeSequence(frequenciesHz, durationPerToneMs)
+        if (released.get() || frequenciesHz.isEmpty() || audioExecutor.isShutdown) return
+        try {
+            audioExecutor.execute {
+                if (released.get()) return@execute
+                val pcm = synthesizeSequence(frequenciesHz, durationPerToneMs)
             activeTrack?.runCatching {
                 stop()
                 release()
@@ -107,6 +118,9 @@ class AndroidFeedbackPlayer(context: Context) : FeedbackPlayer {
             track.write(pcm, 0, pcm.size)
             track.play()
             activeTrack = track
+        }
+        } catch (_: RejectedExecutionException) {
+            // Player released between scheduling and execution.
         }
     }
 

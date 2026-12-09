@@ -4,10 +4,12 @@ import argparse
 import json
 from pathlib import Path, PurePosixPath
 import re
+from statistics import median
 from zipfile import BadZipFile, ZipFile
 
 
 CONDITIONS = ("touch", "threshold", "dtw", "camera")
+MEASURED_ROUND_NS = 60_000_000_000
 
 
 def block_key(payload):
@@ -58,10 +60,31 @@ def read_trials(events, successes, misses):
     return [{"success_ms": value} for value in times]
 
 
+def measured_delays(detections, round_starts, round_ends, condition):
+    windows = [
+        (start, round_ends[index])
+        for index, start in round_starts.items()
+        if index in round_ends and start < round_ends[index]
+    ]
+    delays = []
+    for detection in detections:
+        if detection.get("recognizer") != condition:
+            continue
+        end = detection.get("t_end_ns")
+        emit = detection.get("t_emit_ns")
+        if type(end) is not int or type(emit) is not int or end < 0:
+            continue
+        if any(start <= end <= emit <= stop for start, stop in windows):
+            delays.append((emit - end) / 1_000_000)
+    return delays
+
+
 def read_block(lines):
     identity = None
     finished = None
     measured_events = []
+    detections = []
+    round_starts, round_ends = {}, {}
     for line in lines:
         if not line.strip():
             continue
@@ -69,17 +92,31 @@ def read_block(lines):
         if not isinstance(event, dict):
             raise ValueError("Expected a JSON event object")
         kind = event.get("type")
-        if event.get("source") != "experiment" or kind not in ("block_started", "block_ended", "game_event"):
-            continue
+        source = event.get("source")
         payload = event.get("payload")
+        if source == "recognizer" and kind == "detected" and isinstance(payload, dict):
+            detections.append(payload)
+        if source != "experiment" or kind not in (
+            "block_started", "block_ended", "game_event", "round_started", "round_ended",
+        ):
+            continue
         if not isinstance(payload, dict):
             raise ValueError("Expected a block event payload")
         key = block_key(payload)
         if identity is not None and key != identity:
             raise ValueError("One event log contains conflicting block identities")
         identity = key
-        if kind == "game_event" and payload.get("is_training") is False:
-            measured_events.append((event.get("t_ns"), payload))
+        if payload.get("is_training") is False:
+            timestamp = event.get("t_ns")
+            if kind == "game_event":
+                measured_events.append((timestamp, payload))
+            if kind in ("round_started", "round_ended"):
+                index = payload.get("round_index")
+                if type(index) is int and 0 <= index < 3 and type(timestamp) is int and timestamp >= 0:
+                    boundaries = round_starts if kind == "round_started" else round_ends
+                    if index in boundaries:
+                        raise ValueError(f"Repeated measured {kind} for round {index + 1}")
+                    boundaries[index] = timestamp
         if kind == "block_ended":
             if finished is not None:
                 raise ValueError("One event log contains repeated block results")
@@ -88,7 +125,12 @@ def read_block(lines):
     if identity is None:
         raise ValueError("No experiment block events found")
     participant, position, condition = identity
-    completed = finished is not None and finished.get("rounds_completed") == 3
+    short_round = any(
+        round_ends[index] - start < MEASURED_ROUND_NS
+        for index, start in round_starts.items()
+        if index in round_ends
+    )
+    completed = finished is not None and finished.get("rounds_completed") == 3 and not short_round
     block = {"participant_id": participant, "position": position, "condition": condition, "completed": completed}
     if completed:
         for target, source in (
@@ -101,6 +143,9 @@ def read_block(lines):
         trials = read_trials(measured_events, block["successes"], block["misses"])
         if trials:
             block["trials"] = trials
+        delays = measured_delays(detections, round_starts, round_ends, condition)
+        if delays:
+            block["gesture_latency_ms"] = median(delays)
     return block
 
 

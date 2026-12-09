@@ -59,6 +59,49 @@ class ImportStudyExportTest(unittest.TestCase):
         self.assertNotIn("trials", block)
         self.assertEqual(2, block["misses"])
 
+    def test_imports_median_recognizer_delay_only_during_measured_rounds(self):
+        identity = {"participant_id": "P01", "position": 1, "condition": "dtw"}
+
+        def experiment(kind, at, **fields):
+            return json.dumps({
+                "t_ns": at * 1_000_000, "source": "experiment", "type": kind,
+                "payload": {**identity, **fields},
+            })
+
+        def detected(end, emit):
+            return json.dumps({
+                "t_ns": emit * 1_000_000, "source": "recognizer", "type": "detected",
+                "payload": {"recognizer": "dtw", "t_end_ns": end * 1_000_000, "t_emit_ns": emit * 1_000_000},
+            })
+
+        lines = [
+            experiment("round_started", 100, is_training=True, round_index=None),
+            detected(110, 150),
+            experiment("round_ended", 200, is_training=True, round_index=None),
+            experiment("round_started", 300, is_training=False, round_index=0),
+            detected(290, 330),
+            detected(350, 370),
+            detected(400, 460),
+            experiment("round_ended", 60300, is_training=False, round_index=0),
+            detected(60400, 60600),
+            experiment("block_ended", 60700, score=0, misses=0, errors=0, cancelled=0, rounds_completed=3),
+        ]
+        self.assertEqual(40, read_block(lines)["gesture_latency_ms"])
+
+    def test_explicitly_short_measured_round_excludes_block(self):
+        identity = {"participant_id": "P01", "position": 1, "condition": "touch"}
+        lines = [
+            json.dumps({"source": "experiment", "type": kind, "t_ns": t_ns, "payload": {**identity, **fields}})
+            for kind, t_ns, fields in (
+                ("round_started", 0, {"is_training": False, "round_index": 0}),
+                ("round_ended", 45_000_000_000, {"is_training": False, "round_index": 0}),
+                ("block_ended", 180_000_000_000, {"score": 2, "misses": 1, "errors": 0, "cancelled": 0, "rounds_completed": 3}),
+            )
+        ]
+        block = read_block(lines)
+        self.assertFalse(block["completed"])
+        self.assertNotIn("successes", block)
+
     def block_with_trials(self, *, successful_rollback=False, misses=1):
         identity = {"participant_id": "P01", "position": 1, "condition": "touch"}
 

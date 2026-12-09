@@ -23,3 +23,4 @@
 | D-16 | 2026-11-19 | Дизайн-язык приложения — Material 3 Expressive (`MaterialExpressiveTheme`, `MotionScheme.expressive()`) | Решение команды; выразительные формы и анимации подходят игре |
 | D-17 | 2026-11-19 | `material3` закреплён на 1.5.x поверх Compose BOM | BOM 2026.09 тянет 1.4.0, где Expressive API удалены; 1.5.0 — первая стабильная с Expressive |
 | D-18 | 2026-11-26 | CameraX 1.6.2 и MediaPipe Tasks Vision 1.2.3 для ввода с камеры | CameraX привязывает захват к жизненному циклу. Hand Landmarker обрабатывает одну кисть локально с моделью в APK |
+| D-19 | 2026-12-09 | Бизнес-план исключён из объёма этапов 2–3 для RnD | Подтверждено участником команды. Задача [#29](https://github.com/Denmurzik/vrmp-pult-shamana/issues/29) закрыта. Вопросы по требованиям к ТЗ и сроку сдачи остаются в [#28](https://github.com/Denmurzik/vrmp-pult-shamana/issues/28). |

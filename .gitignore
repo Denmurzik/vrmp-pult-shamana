@@ -4,6 +4,7 @@ context/
 # Данные: в git только маленькие сэмплы
 data/*
 !data/samples/
+!data/README.md
 
 # Gradle / Android
 .gradle/

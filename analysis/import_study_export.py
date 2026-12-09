@@ -21,16 +21,55 @@ def block_key(payload):
     return participant, position, condition
 
 
+def read_trials(events, successes, misses):
+    spawned = {}
+    outcomes = {}
+    for timestamp, payload in events:
+        kind = payload.get("event_type")
+        event = payload.get("event_payload")
+        if kind not in ("spirit_spawned", "spirit_resolved", "spirit_missed", "command_cancelled"):
+            continue
+        if not isinstance(event, dict):
+            return None
+        if kind == "command_cancelled":
+            if event.get("reverted_success") is not False:
+                return None
+            continue
+
+        round_index = payload.get("round_index")
+        spirit_id = event.get("spirit_id")
+        if type(round_index) is not int or not 0 <= round_index < 3 or type(spirit_id) is not int:
+            return None
+        if type(timestamp) is not int or timestamp < 0:
+            return None
+        key = round_index, spirit_id
+        if kind == "spirit_spawned":
+            if key in spawned:
+                return None
+            spawned[key] = timestamp
+        else:
+            if key not in spawned or key in outcomes or timestamp < spawned[key]:
+                return None
+            outcomes[key] = (timestamp - spawned[key]) / 1_000_000 if kind == "spirit_resolved" else None
+
+    times = [outcomes[key] for key in spawned if key in outcomes]
+    if sum(value is not None for value in times) != successes or times.count(None) != misses:
+        return None
+    return [{"success_ms": value} for value in times]
+
+
 def read_block(lines):
     identity = None
     finished = None
+    measured_events = []
     for line in lines:
         if not line.strip():
             continue
         event = json.loads(line)
         if not isinstance(event, dict):
             raise ValueError("Expected a JSON event object")
-        if event.get("source") != "experiment" or event.get("type") not in ("block_started", "block_ended"):
+        kind = event.get("type")
+        if event.get("source") != "experiment" or kind not in ("block_started", "block_ended", "game_event"):
             continue
         payload = event.get("payload")
         if not isinstance(payload, dict):
@@ -39,7 +78,9 @@ def read_block(lines):
         if identity is not None and key != identity:
             raise ValueError("One event log contains conflicting block identities")
         identity = key
-        if event["type"] == "block_ended":
+        if kind == "game_event" and payload.get("is_training") is False:
+            measured_events.append((event.get("t_ns"), payload))
+        if kind == "block_ended":
             if finished is not None:
                 raise ValueError("One event log contains repeated block results")
             finished = payload
@@ -57,6 +98,9 @@ def read_block(lines):
             if type(value) is not int or value < 0:
                 raise ValueError(f"Invalid {source} counter for {participant}, position {position}")
             block[target] = value
+        trials = read_trials(measured_events, block["successes"], block["misses"])
+        if trials:
+            block["trials"] = trials
     return block
 
 

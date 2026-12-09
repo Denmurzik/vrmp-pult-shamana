@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
-from import_study_export import import_exports
+from import_study_export import import_exports, read_block
 
 
 class ImportStudyExportTest(unittest.TestCase):
@@ -41,3 +41,50 @@ class ImportStudyExportTest(unittest.TestCase):
         }]}, import_exports([partial]))
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             import_exports([partial, partial])
+
+    def test_trial_times_follow_spawn_order_across_rounds_and_skip_training(self):
+        block = self.block_with_trials()
+        self.assertEqual(
+            [{"success_ms": None}, {"success_ms": 200}, {"success_ms": 300}],
+            block["trials"],
+        )
+
+    def test_successful_rollback_leaves_only_verified_block_totals(self):
+        block = self.block_with_trials(successful_rollback=True)
+        self.assertNotIn("trials", block)
+        self.assertEqual(2, block["successes"])
+
+    def test_missing_outcome_events_do_not_override_the_block_totals(self):
+        block = self.block_with_trials(misses=2)
+        self.assertNotIn("trials", block)
+        self.assertEqual(2, block["misses"])
+
+    def block_with_trials(self, *, successful_rollback=False, misses=1):
+        identity = {"participant_id": "P01", "position": 1, "condition": "touch"}
+
+        def event(kind, t_ms, **payload):
+            return json.dumps({
+                "t_ns": t_ms * 1_000_000, "source": "experiment", "type": kind,
+                "payload": {**identity, **payload},
+            })
+
+        def game(kind, t_ms, round_index, *, training=False, **payload):
+            return event(
+                "game_event", t_ms, round_index=round_index, is_training=training,
+                event_type=kind, event_payload=payload,
+            )
+
+        lines = [
+            game("spirit_resolved", 1, None, training=True, spirit_id=1),
+            game("spirit_spawned", 100, 0, spirit_id=1),
+            game("spirit_spawned", 200, 0, spirit_id=2),
+            game("spirit_resolved", 400, 0, spirit_id=2),
+            game("spirit_missed", 500, 0, spirit_id=1),
+            game("spirit_spawned", 600, 0, spirit_id=3),
+            game("spirit_spawned", 1000, 1, spirit_id=1),
+            game("spirit_resolved", 1300, 1, spirit_id=1),
+        ]
+        if successful_rollback:
+            lines.append(game("command_cancelled", 1350, 1, reverted_success=True, command_id=7))
+        lines.append(event("block_ended", 1400, score=2, errors=0, misses=misses, cancelled=0, rounds_completed=3))
+        return read_block(lines)

@@ -42,6 +42,28 @@ class ImportStudyExportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             import_exports([partial, partial])
 
+    def test_combines_anonymous_questionnaire_with_matching_export(self):
+        path = self.archive(
+            "complete.zip", "block_ended", score=3, errors=2, misses=4, cancelled=1, rounds_completed=3,
+        )
+        answers = {"tlx": [30, 20, 35, 20, 35, 10], "convenience": 6, "false_positives": 0}
+        questionnaire = {"participant_id": "P01", "position": 1, "condition": "touch", **answers}
+        block = import_exports([path], [questionnaire])["blocks"][0]
+        self.assertEqual(3, block["successes"])
+        self.assertEqual(answers, {name: block[name] for name in answers})
+
+    def test_questionnaire_cannot_join_a_different_condition_or_override_a_counter(self):
+        path = self.archive("partial.zip", "block_started")
+        identity = {"participant_id": "P01", "position": 1, "condition": "touch"}
+        with self.assertRaisesRegex(ValueError, "No matching block"):
+            import_exports([path], [{**identity, "condition": "camera", "convenience": 5}])
+        with self.assertRaisesRegex(ValueError, "Unsupported questionnaire field"):
+            import_exports([path], [{**identity, "successes": 100}])
+        with self.assertRaisesRegex(ValueError, "Expected numeric answers"):
+            import_exports([path], [{**identity, "tlx": ["free text"]}])
+        with self.assertRaisesRegex(ValueError, "Duplicate questionnaire"):
+            import_exports([path], [identity, identity])
+
     def test_trial_times_follow_spawn_order_across_rounds_and_skip_training(self):
         block = self.block_with_trials()
         self.assertEqual(

@@ -149,7 +149,35 @@ def read_block(lines):
     return block
 
 
-def import_exports(paths):
+def add_questionnaires(blocks, questionnaires):
+    if not isinstance(questionnaires, list):
+        raise ValueError("Expected a JSON array of questionnaires")
+    by_key = {block_key(block): block for block in blocks}
+    seen = set()
+    answer_fields = {"tlx", "convenience", "control", "fatigue", "false_positives"}
+    allowed = answer_fields | {"participant_id", "position", "condition"}
+    for row in questionnaires:
+        if not isinstance(row, dict):
+            raise ValueError("Expected a questionnaire object")
+        if row.keys() - allowed:
+            raise ValueError("Unsupported questionnaire field. Use only anonymous identifiers and numeric answers")
+        key = block_key(row)
+        if key in seen:
+            raise ValueError(f"Duplicate questionnaire for {key}")
+        if key not in by_key:
+            raise ValueError(f"No matching block for questionnaire {key}")
+        seen.add(key)
+        for name in sorted(answer_fields & row.keys()):
+            answer = row[name]
+            if name == "tlx" and answer is not None:
+                if not isinstance(answer, list) or not all(item is None or type(item) in (int, float) for item in answer):
+                    raise ValueError(f"Expected numeric answers for {name} in questionnaire {key}")
+            elif answer is not None and type(answer) is not int:
+                raise ValueError(f"Expected numeric answers for {name} in questionnaire {key}")
+            by_key[key][name] = answer
+
+
+def import_exports(paths, questionnaires=None):
     blocks = []
     positions, conditions = set(), set()
     for path in paths:
@@ -173,15 +201,23 @@ def import_exports(paths):
                 positions.add((participant, position))
                 conditions.add((participant, condition))
                 blocks.append(block)
+    if questionnaires is not None:
+        add_questionnaires(blocks, questionnaires)
     return {"blocks": sorted(blocks, key=lambda row: (row["participant_id"], row["position"]))}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exports", type=Path, nargs="+")
+    parser.add_argument("--questionnaires", type=Path, help="Anonymous questionnaire answers as a JSON array")
     args = parser.parse_args()
     try:
-        result = import_exports(args.exports)
+        questionnaires = None
+        if args.questionnaires is not None:
+            questionnaires = json.loads(args.questionnaires.read_text(encoding="utf-8"))
+            if questionnaires is None:
+                raise ValueError("Expected a JSON array of questionnaires")
+        result = import_exports(args.exports, questionnaires)
     except (OSError, ValueError, BadZipFile) as exc:
         parser.error(str(exc))
     print(json.dumps(result, ensure_ascii=False, indent=2))

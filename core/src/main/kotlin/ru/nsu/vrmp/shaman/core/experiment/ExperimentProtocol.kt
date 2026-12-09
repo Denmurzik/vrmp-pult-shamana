@@ -123,7 +123,7 @@ object ExperimentProtocol {
         listOf(InputCondition.CAMERA, InputCondition.TOUCH, InputCondition.DTW, InputCondition.THRESHOLD),
     )
 
-    private val POSITION_SEEDS: List<Long> = listOf(1101L, 1201L, 1301L, 1401L)
+    private val POSITION_SEEDS: List<Long> = listOf(3616L, 1201L, 11542L, 8353L)
 
     const val TRAINING_SEED: Long = 1001L
     const val TRAINING_DURATION_NANOS: Long = 60_000_000_000L

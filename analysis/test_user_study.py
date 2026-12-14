@@ -12,6 +12,11 @@ class UserStudyTest(unittest.TestCase):
     def setUp(self):
         self.assertIsNotNone(user_study, "The user-study analysis entry point is missing")
 
+    def test_report_preserves_synthetic_fixture_marker(self):
+        report = user_study.analyze({"synthetic_fixture": True, "blocks": []})
+        self.assertIs(report["synthetic_fixture"], True)
+        self.assertNotIn("synthetic_fixture", user_study.analyze({"blocks": []}))
+
     def test_holm_keeps_pair_order_and_is_monotonic_in_rank(self):
         actual = user_study.holm([0.04, 0.01, 0.03, 0.8])
         for value, expected in zip(actual, [0.09, 0.04, 0.09, 0.8], strict=True):

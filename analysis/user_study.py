@@ -235,7 +235,7 @@ def impressions(blocks):
 
 def analyze(input_data):
     blocks = normalize(input_data)
-    return {
+    report = {
         "blocks_used": len(blocks),
         "blocks_excluded": len(input_data["blocks"]) - len(blocks),
         "by_condition": {metric: compare_repeated(blocks, "condition", metric, CONDITIONS) for metric in METRICS},
@@ -243,6 +243,9 @@ def analyze(input_data):
         "learning": learning_summary(blocks),
         "impressions": impressions(blocks),
     }
+    if input_data.get("synthetic_fixture") is True:
+        report["synthetic_fixture"] = True
+    return report
 
 
 def plot_learning(curves, destination):

@@ -108,7 +108,7 @@ interface GestureRecognizer {
   подключает выбранный в `AppSettings` распознаватель и потоки `AndroidImuStream` / `HandCamera` (с сохранением тач-кнопок).
 - Режим эксперимента (`core/.../experiment/ExperimentProtocol.kt`, `app/.../experiment/ExperimentController.kt`,
   `app/.../ui/experiment/ExperimentScreen.kt`): сбалансированный латинский квадрат Уильямса 4×4,
-  1 мин тренировка (сид `1001`, флаг `is_training` в логе) + 3×60 с измеряемых раундов по сидам позиции (`1101..1403`),
+  1 мин тренировка (сид `1001`, флаг `is_training` в логе) + 3×60 с измеряемых раундов по [сидам позиции](PROTOCOL.md#порядок-условий-и-сиды),
   автоматическое переключение распознавателя и потоков (`TOUCH` / `THRESHOLD` / `DTW` / `CAMERA`) под `block.condition`,
   запись каждого блока через `SessionRecorder` (`meta.json`, `imu.csv`, `hand.csv`, `events.jsonl` через `asExperimentLogSink()`),
   агрегация `BlockResult` после 3-го раунда, отключение доп. событий и кнопка «Экспортировать» ZIP на экране итогов.

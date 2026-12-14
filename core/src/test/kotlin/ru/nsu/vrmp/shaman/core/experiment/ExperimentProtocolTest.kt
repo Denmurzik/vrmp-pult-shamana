@@ -53,14 +53,14 @@ class ExperimentProtocolTest {
         val p1 = ExperimentProtocol.planForParticipant("P01")
         val p2 = ExperimentProtocol.planForParticipant("P02")
 
-        assertEquals(listOf(1101L, 1201L, 1301L, 1401L), p1.blocks.map { it.seed })
+        assertEquals(listOf(3616L, 1201L, 11542L, 8353L), p1.blocks.map { it.seed })
         assertEquals(p1.blocks.map { it.seed }, p2.blocks.map { it.seed })
         assertEquals(
             listOf(
-                listOf(1101L, 1102L, 1103L),
+                listOf(3616L, 3617L, 3618L),
                 listOf(1201L, 1202L, 1203L),
-                listOf(1301L, 1302L, 1303L),
-                listOf(1401L, 1402L, 1403L),
+                listOf(11542L, 11543L, 11544L),
+                listOf(8353L, 8354L, 8355L),
             ),
             p1.blocks.map { it.roundSeeds },
         )
@@ -110,12 +110,12 @@ class ExperimentProtocolTest {
         assertEquals(0, session.currentRoundIndex)
         assertTrue(session.results.isEmpty())
 
-        // Measured round 1/3 (seed 1101)
+        // Measured round 1/3 (seed 3616)
         val r1Config = session.startNextMeasuredRound(tNanos = 70_000_000_000L)
         assertTrue(r1Config.experimentMode)
         assertEquals(60_000_000_000L, r1Config.roundDurationNanos)
         session.recordGameEvents(
-            listOf(GameEvent.RoundStarted(tNanos = 70_000_000_000L, seed = 1101L, experimentMode = true)),
+            listOf(GameEvent.RoundStarted(tNanos = 70_000_000_000L, seed = 3616L, experimentMode = true)),
         )
         assertNull(
             session.completeMeasuredRound(
@@ -130,7 +130,7 @@ class ExperimentProtocolTest {
         assertEquals(1, session.currentRoundIndex)
         assertTrue(session.results.isEmpty())
 
-        // Measured round 2/3 (seed 1102)
+        // Measured round 2/3 (seed 3617)
         session.startNextMeasuredRound(tNanos = 140_000_000_000L)
         assertNull(
             session.completeMeasuredRound(
@@ -144,7 +144,7 @@ class ExperimentProtocolTest {
         assertEquals(1, session.currentBlock()?.position)
         assertEquals(2, session.currentRoundIndex)
 
-        // Measured round 3/3 (seed 1103) -> completes block 1 and advances to block 2
+        // Measured round 3/3 (seed 3618) -> completes block 1 and advances to block 2
         session.startNextMeasuredRound(tNanos = 210_000_000_000L)
         val block1Result = session.completeMeasuredRound(
             score = 6,
@@ -158,7 +158,7 @@ class ExperimentProtocolTest {
         assertEquals(3, block1Result.errors)
         assertEquals(3, block1Result.misses)
         assertEquals(2, block1Result.cancelled)
-        assertEquals(listOf(1101L, 1102L, 1103L), block1Result.rounds.map { it.seed })
+        assertEquals(listOf(3616L, 3617L, 3618L), block1Result.rounds.map { it.seed })
 
         assertEquals(2, session.currentBlock()?.position)
         assertEquals(BlockPhase.TRAINING, session.currentPhase)
@@ -168,7 +168,7 @@ class ExperimentProtocolTest {
         // Verify log structure: BlockStarted once for block 1, training marked isTraining=true, measured isTraining=false
         val blockStarts = logged.filterIsInstance<ExperimentLogEntry.BlockStarted>()
         assertEquals(1, blockStarts.size)
-        assertEquals(1101L, blockStarts.single().seed)
+        assertEquals(3616L, blockStarts.single().seed)
 
         val roundStarts = logged.filterIsInstance<ExperimentLogEntry.RoundStarted>()
         assertEquals(4, roundStarts.size)
@@ -176,11 +176,11 @@ class ExperimentProtocolTest {
         assertEquals(1001L, roundStarts[0].seed)
         assertNull(roundStarts[0].roundIndex)
         assertFalse(roundStarts[1].isTraining)
-        assertEquals(1101L, roundStarts[1].seed)
+        assertEquals(3616L, roundStarts[1].seed)
         assertEquals(0, roundStarts[1].roundIndex)
-        assertEquals(1102L, roundStarts[2].seed)
+        assertEquals(3617L, roundStarts[2].seed)
         assertEquals(1, roundStarts[2].roundIndex)
-        assertEquals(1103L, roundStarts[3].seed)
+        assertEquals(3618L, roundStarts[3].seed)
         assertEquals(2, roundStarts[3].roundIndex)
 
         val gameEvents = logged.filterIsInstance<ExperimentLogEntry.GameEventRecorded>()
@@ -239,13 +239,6 @@ class ExperimentProtocolTest {
             experimentMode = true,
         )
 
-        data class PositionStats(
-            val position: Int,
-            val totalSpirits: Int,
-            val wandering: Int,
-            val evil: Int,
-        )
-
         fun runSeed(seed: Long): List<GameEvent.SpiritSpawned> {
             val engine = GameEngine()
             val spawned = mutableListOf<GameEvent.SpiritSpawned>()
@@ -263,33 +256,34 @@ class ExperimentProtocolTest {
             return spawned
         }
 
-        val stats = plan.blocks.map { block ->
-            val allSpawned = block.roundSeeds.flatMap { seed ->
-                val run1 = runSeed(seed)
-                val run2 = runSeed(seed)
-                assertEquals(run1, run2, "Seed $seed must be deterministic")
-                run1
+        val roundsByBlock = plan.blocks.map { block ->
+            block.roundSeeds.map { seed ->
+                val spawned = runSeed(seed)
+                assertEquals(spawned, runSeed(seed), "Seed $seed must be deterministic")
+                assertEquals(listOf(0L, 4L, 20L, 24L, 40L, 44L, 60L), spawned.map { it.tNanos / 1_000_000_000L })
+                assertTrue(spawned.all { it.spirit.expiresAtNanos - it.spirit.spawnedAtNanos == 20_000_000_000L })
+                spawned.map { it.spirit }
             }
-            PositionStats(
-                position = block.position,
-                totalSpirits = allSpawned.size,
-                wandering = allSpawned.count { it.spirit.type == SpiritType.WANDERING },
-                evil = allSpawned.count { it.spirit.type == SpiritType.EVIL },
-            )
         }
 
-        val totals = stats.map { it.totalSpirits }
-        assertTrue(totals.all { it > 0 }, "Each block position must spawn spirits: $stats")
-        assertEquals(totals.min(), totals.max(), "Total spawned spirits across positions should match: $stats")
+        for (rounds in roundsByBlock) {
+            assertEquals(listOf(3, 5, 4), rounds.map { round -> round.count { it.type == SpiritType.WANDERING } })
+        }
 
-        stats.forEach { s ->
-            assertTrue(s.wandering > 0, "Position ${s.position} must spawn WANDERING spirits: $s")
-            assertTrue(s.evil > 0, "Position ${s.position} must spawn EVIL spirits: $s")
-            val imbalance = abs(s.wandering - s.evil)
-            assertTrue(
-                imbalance <= s.totalSpirits / 2,
-                "Position ${s.position} spirit types overly skewed: $s",
-            )
+        val originAngles = roundsByBlock.map { rounds ->
+            rounds.flatten().map { Math.toDegrees(abs(it.azimuthRad)) }
+        }
+        val successiveAngles = roundsByBlock.map { rounds ->
+            rounds.flatMap { round ->
+                round.zipWithNext { a, b ->
+                    val separation = abs(a.azimuthRad - b.azimuthRad)
+                    Math.toDegrees(minOf(separation, 2 * Math.PI - separation))
+                }
+            }
+        }
+        for (angles in listOf(originAngles, successiveAngles)) {
+            val means = angles.map { it.average() }
+            assertTrue(means.max() - means.min() <= 10.0, "Mean turns differ by more than 10°: $means")
         }
     }
 }

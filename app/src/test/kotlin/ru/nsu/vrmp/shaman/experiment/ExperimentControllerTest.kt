@@ -25,7 +25,7 @@ import java.nio.file.Path
 class ExperimentControllerTest {
 
     @Test
-    fun `controller runs 60s training seed 1001 then 3x60s measured rounds 1101-1103 and transitions after round 3`() {
+    fun `controller runs 60s training seed 1001 then 3x60s measured rounds 3616-3618 and transitions after round 3`() {
         var now = 1_000_000_000L
         val log = mutableListOf<ExperimentLogEntry>()
         val controller = ExperimentController(
@@ -33,7 +33,7 @@ class ExperimentControllerTest {
             externalLogSink = { log += it },
         )
 
-        // Initial setup for block 1 (P01 -> TOUCH, seeds 1101..1103)
+        // Initial setup for block 1 (P01 -> TOUCH, seeds 3616..3618)
         assertEquals(ExperimentStage.SETUP, controller.uiState.stage)
         assertEquals(BlockPhase.TRAINING, controller.uiState.currentPhase)
         assertEquals("Тренировка (1 мин · сид 1001)", controller.uiState.phaseLabel)
@@ -64,11 +64,11 @@ class ExperimentControllerTest {
         assertEquals(1, controller.uiState.currentBlock?.position)
         assertEquals(BlockPhase.MEASURED_ROUND, controller.uiState.currentPhase)
         assertEquals(0, controller.uiState.currentRoundIndex)
-        assertEquals("Раунд 1/3 (сид 1101)", controller.uiState.phaseLabel)
+        assertEquals("Раунд 1/3 (сид 3616)", controller.uiState.phaseLabel)
         assertTrue(controller.uiState.results.isEmpty())
 
-        // Run 3 measured rounds (1101, 1102, 1103), 60s each
-        val expectedSeeds = listOf(1101L, 1102L, 1103L)
+        // Run 3 measured rounds (3616, 3617, 3618), 60s each
+        val expectedSeeds = listOf(3616L, 3617L, 3618L)
         expectedSeeds.forEachIndexed { idx, expectedSeed ->
             now += 1_000_000_000L
             controller.startNextMeasuredRound()
@@ -130,7 +130,7 @@ class ExperimentControllerTest {
         controller.startNextMeasuredRound()
 
         assertEquals(ExperimentStage.RUNNING_ROUND, controller.uiState.stage)
-        assertEquals(1101L, controller.uiState.activeGameUi?.seed)
+        assertEquals(3616L, controller.uiState.activeGameUi?.seed)
         assertTrue(controller.uiState.locksParticipant)
         assertNull(controller.uiState.inputError)
     }

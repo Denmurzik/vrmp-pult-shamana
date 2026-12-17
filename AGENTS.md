@@ -18,6 +18,7 @@
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — модули, интерфейсы, формат записей.
 - [docs/ROADMAP.md](docs/ROADMAP.md) — роли, этапы, критерии приёмки.
 - [docs/DECISIONS.md](docs/DECISIONS.md) — принятые решения. Не пересматривай их молча.
+- [docs/report/WORK_REPORT.md](docs/report/WORK_REPORT.md) — отчёт о проделанной работе и сравнении игровых сценариев.
 - [docs/report/REPORT.md](docs/report/REPORT.md) — шаблон отчёта защиты RnD-проекта с маркерами автозаполнения.
 - [analysis/README.md](analysis/README.md) — офлайн-анализ `:bench`, статистика пользовательского теста и сборка `.pptx`-презентации.
 
